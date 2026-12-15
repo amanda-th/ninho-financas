@@ -4,7 +4,7 @@
 //
 // IMPORTANTE: ao mudar qualquer arquivo do app, aumente o número da VERSAO abaixo.
 
-const VERSAO = 'ninho-v10';
+const VERSAO = 'ninho-v12';
 
 const ARQUIVOS_DO_APP = [
     './',
@@ -17,8 +17,9 @@ const ARQUIVOS_DO_APP = [
     'js/grafico.js',
     'js/local.js',
     'js/firebase.js',
-    'icon-192.png',
-    'icon-512.png'
+    'assets/icons/icon.svg',
+    'assets/icons/icon-192.png',
+    'assets/icons/icon-512.png'
 ];
 
 // Bibliotecas externas: servidas do cache e atualizadas em segundo plano

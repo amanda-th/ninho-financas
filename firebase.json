@@ -9,7 +9,7 @@
       ".firebaserc",
       "firebase.json",
       "README.md",
-      "assets/**",
+      "assets/readme/**",
       "**/node_modules/**"
     ],
     "headers": [
