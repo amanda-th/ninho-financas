@@ -19,6 +19,7 @@ import {
     lerFaturaMesLocal,
     adicionarGastosLocal,
     removerGastoLocal,
+    removerGastosLocal,
     removerMesLocal,
     contarGastosLocais,
     temDadosLocais,
@@ -736,6 +737,7 @@ financeForm.addEventListener('submit', async (e) => {
 
     const hora = horaLocal();
     const totalIteracoes = isParcelado ? (pTotal - pAtual + 1) : 1;
+    const grupoParcela = isParcelado ? `grp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` : null;
 
     try {
         // Todas as parcelas entram numa única escrita: ou salva tudo, ou nada
@@ -750,7 +752,7 @@ financeForm.addEventListener('submit', async (e) => {
             const chave = globalUid
                 ? push(ref(db, `financas/${globalUid}/faturas/${mesFatura}`)).key
                 : gerarIdLocal();
-            updates[`${mesFatura}/${chave}`] = {
+            const registro = {
                 valor,
                 local,
                 categoria: $('categoria').value,
@@ -759,6 +761,8 @@ financeForm.addEventListener('submit', async (e) => {
                 parcelaAtual: pAtual + i,
                 parcelaTotal: pTotal
             };
+            if (grupoParcela) registro.grupoParcela = grupoParcela;
+            updates[`${mesFatura}/${chave}`] = registro;
         }
 
         if (globalUid) {
@@ -791,14 +795,74 @@ financeForm.addEventListener('submit', async (e) => {
 });
 
 // ---------- Apagar gasto ----------
+function mesmaCompraParcelada(alvo, candidato) {
+    if (!candidato || !candidato.parcelado) return false;
+    if (alvo.grupoParcela && candidato.grupoParcela) {
+        return alvo.grupoParcela === candidato.grupoParcela;
+    }
+    // Compatibilidade com parcelas antigas salvas sem grupoParcela
+    const horaAlvo = typeof alvo.data === 'string' ? alvo.data.split('T')[1] : undefined;
+    const horaCand = typeof candidato.data === 'string' ? candidato.data.split('T')[1] : undefined;
+    return (
+        candidato.local === alvo.local &&
+        Number(candidato.valor) === Number(alvo.valor) &&
+        candidato.categoria === alvo.categoria &&
+        Number(candidato.parcelaTotal) === Number(alvo.parcelaTotal) &&
+        horaAlvo === horaCand
+    );
+}
+
+async function encontrarParcelasRelacionadas(gastoAlvo, mesAlvo, idAlvo) {
+    const todasFaturas = globalUid
+        ? ((await get(ref(db, `financas/${globalUid}/faturas`))).val() || {})
+        : lerFaturasLocal();
+
+    const encontrados = [];
+    for (const [mes, itens] of Object.entries(todasFaturas)) {
+        if (!itens || typeof itens !== 'object') continue;
+        for (const [id, item] of Object.entries(itens)) {
+            if ((mes === mesAlvo && id === idAlvo) || mesmaCompraParcelada(gastoAlvo, item)) {
+                encontrados.push({ mes, id });
+            }
+        }
+    }
+    return encontrados.length ? encontrados : [{ mes: mesAlvo, id: idAlvo }];
+}
+
 corpoTabela.addEventListener('click', async (e) => {
     const btn = e.target.closest('.btn-delete');
-    if (!btn || !confirm("apagar esse gasto? (っ◞‸◟ c)")) return;
+    if (!btn) return;
+
+    const mesAlvo = btn.dataset.mes;
+    const idAlvo = btn.dataset.id;
+    const gastoAlvo = gastosAtuais.find((g) => g.id === idAlvo);
+
     try {
+        if (gastoAlvo?.parcelado) {
+            const parcelas = await encontrarParcelasRelacionadas(gastoAlvo, mesAlvo, idAlvo);
+            const msg = parcelas.length > 1
+                ? `essa compra é parcelada! apagar todas as ${parcelas.length} parcelas de "${gastoAlvo.local}"? (っ◞‸◟ c)`
+                : 'apagar esse gasto? (っ◞‸◟ c)';
+            if (!confirm(msg)) return;
+
+            if (globalUid) {
+                const remocoes = {};
+                for (const { mes, id } of parcelas) {
+                    remocoes[`${mes}/${id}`] = null;
+                }
+                await update(ref(db, `financas/${globalUid}/faturas`), remocoes);
+            } else {
+                removerGastosLocal(parcelas);
+                carregarDashboard(filtroMes.value || mesAtualReal());
+            }
+            return;
+        }
+
+        if (!confirm("apagar esse gasto? (っ◞‸◟ c)")) return;
         if (globalUid) {
-            await remove(ref(db, `financas/${globalUid}/faturas/${btn.dataset.mes}/${btn.dataset.id}`));
+            await remove(ref(db, `financas/${globalUid}/faturas/${mesAlvo}/${idAlvo}`));
         } else {
-            removerGastoLocal(btn.dataset.mes, btn.dataset.id);
+            removerGastoLocal(mesAlvo, idAlvo);
             carregarDashboard(filtroMes.value || mesAtualReal());
         }
     } catch (erro) {

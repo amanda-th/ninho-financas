@@ -58,12 +58,20 @@ export function adicionarGastosLocal(updates) {
 }
 
 export function removerGastoLocal(mes, id) {
+    removerGastosLocal([{ mes, id }]);
+}
+
+export function removerGastosLocal(itens) {
     const faturas = lerFaturasLocal();
-    if (faturas[mes] && faturas[mes][id]) {
-        delete faturas[mes][id];
-        if (!Object.keys(faturas[mes]).length) delete faturas[mes];
-        salvarJSON(KEY_FATURAS, faturas);
+    let mudou = false;
+    for (const { mes, id } of itens) {
+        if (faturas[mes] && faturas[mes][id]) {
+            delete faturas[mes][id];
+            if (!Object.keys(faturas[mes]).length) delete faturas[mes];
+            mudou = true;
+        }
     }
+    if (mudou) salvarJSON(KEY_FATURAS, faturas);
 }
 
 export function removerMesLocal(mes) {
