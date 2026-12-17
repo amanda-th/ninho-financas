@@ -132,9 +132,32 @@ function obterTemaSelecionado() {
     return marcado ? marcado.value : '';
 }
 
-function fecharModalConfig() {
+let modalHistoricoAtivo = null; // 'config' | 'auth' | null
+
+function registrarModalNoHistorico(nome) {
+    if (history.state?.ninhoModal) {
+        history.replaceState({ ninhoModal: nome }, '');
+        modalHistoricoAtivo = nome;
+    } else if (modalHistoricoAtivo !== nome) {
+        history.pushState({ ninhoModal: nome }, '');
+        modalHistoricoAtivo = nome;
+    }
+}
+
+function limparModalDoHistorico(nome) {
+    if (modalHistoricoAtivo === nome) {
+        modalHistoricoAtivo = null;
+        if (history.state?.ninhoModal === nome) {
+            history.back();
+        }
+    }
+}
+
+function fecharModalConfig(porPopstate = false, manterTema = false) {
     configModal.classList.remove('active');
-    aplicarTemaVisual(userConfig.tema);
+    if (!manterTema) aplicarTemaVisual(userConfig.tema);
+    if (!porPopstate) limparModalDoHistorico('config');
+    else if (modalHistoricoAtivo === 'config') modalHistoricoAtivo = null;
 }
 
 function abrirModalConfig(primeiraVez = false) {
@@ -142,10 +165,13 @@ function abrirModalConfig(primeiraVez = false) {
         $('modalTitle').innerText = "mais um ciclo! ⋆˚꩜｡";
         $('modalSubtitle').innerText = "qual sua meta de gastos esse mês?\n(não se preocupe, você pode mudar depois (˶ᵔ ᵕ ᵔ˶))";
         $('btnCloseModal').style.display = 'none';
+        $('btnCloseModalX').hidden = true;
     } else {
         $('modalTitle').innerText = "configurações ⋆˚꩜｡";
         $('modalSubtitle').innerText = "ajuste suas metas e o visual do app ♡";
         $('btnCloseModal').style.display = 'flex';
+        $('btnCloseModalX').hidden = false;
+        registrarModalNoHistorico('config');
     }
 
     $('configLimite').value = userConfig.limite;
@@ -171,10 +197,20 @@ $('configTemaGroup').addEventListener('change', (e) => {
     }
 });
 
-$('btnCloseModal').addEventListener('click', fecharModalConfig);
+$('btnCloseModal').addEventListener('click', () => fecharModalConfig());
+$('btnCloseModalX').addEventListener('click', () => fecharModalConfig());
 configModal.addEventListener('click', (e) => {
     if (e.target === configModal && $('btnCloseModal').style.display !== 'none') {
         fecharModalConfig();
+    }
+});
+
+// Botão "Voltar" do celular fecha o modal aberto em vez de sair do app
+window.addEventListener('popstate', () => {
+    if (authModal.classList.contains('active')) {
+        fecharModalAuth(true);
+    } else if (configModal.classList.contains('active') && $('btnCloseModal').style.display !== 'none') {
+        fecharModalConfig(true);
     }
 });
 document.addEventListener('keydown', (e) => {
@@ -215,7 +251,7 @@ $('configForm').addEventListener('submit', async (e) => {
             aplicarConfiguracoesNaTela();
             carregarDashboard(filtroMes.value || mesAtualReal());
         }
-        configModal.classList.remove('active');
+        fecharModalConfig(false, true);
     } catch (erro) {
         alert("ops (｡•́︿•̀｡) não consegui salvar. confere a conexão?");
     }
@@ -353,71 +389,45 @@ function gerarAnaliseInteligente(dadosCategorias, totalSaidas, totalCredito, tot
     aiBox.innerHTML = dica;
 }
 
-// ---------- Tabela e filtros ----------
+// ---------- Lista de lançamentos e filtros ----------
 function criarLinhaGasto(gasto, mes) {
     const [, mm, dd] = gasto.data.split('T')[0].split('-');
-    const tr = document.createElement('tr');
-    if (gasto.tipo === 'saida' && !gasto.pago) tr.classList.add('linha-pendente');
+    const card = document.createElement('div');
+    card.className = 'lancamento-item';
+    card.setAttribute('role', 'listitem');
+    if (gasto.tipo === 'saida' && !gasto.pago) card.classList.add('linha-pendente');
 
-    const tdData = document.createElement('td');
-    tdData.textContent = `${dd}/${mm}`;
+    // Linha superior: título (+ parcela) à esquerda | valor + apagar à direita
+    const topo = document.createElement('div');
+    topo.className = 'lanc-topo';
 
-    const tdLocal = document.createElement('td');
-    tdLocal.append(String(gasto.local ?? '') + ' ');
-    if (gasto.tipo === 'entrada') {
-        const tagEnt = document.createElement('span');
-        tagEnt.className = 'tag-entrada';
-        tagEnt.textContent = 'entrada';
-        tdLocal.appendChild(tagEnt);
-    } else {
-        if (gasto.parcelado) {
-            const tag = document.createElement('span');
-            tag.className = 'tag-parcela';
-            tag.textContent = `${gasto.parcelaAtual}/${gasto.parcelaTotal}`;
-            tdLocal.appendChild(tag);
-        }
-        const tagMeio = document.createElement('span');
-        tagMeio.className = 'tag-meio';
-        tagMeio.textContent = NOMES_MEIO[gasto.meio] || 'crédito';
-        tdLocal.appendChild(tagMeio);
+    const tituloWrap = document.createElement('div');
+    tituloWrap.className = 'lanc-titulo-wrap';
+    const titulo = document.createElement('span');
+    titulo.className = 'lanc-titulo';
+    titulo.textContent = String(gasto.local ?? '');
+    tituloWrap.appendChild(titulo);
+
+    if (gasto.parcelado) {
+        const tag = document.createElement('span');
+        tag.className = 'tag-parcela';
+        tag.style.marginLeft = '0';
+        tag.textContent = `${gasto.parcelaAtual}/${gasto.parcelaTotal}`;
+        tituloWrap.appendChild(tag);
     }
 
-    const metaLinha = document.createElement('div');
-    metaLinha.className = 'meta-linha';
-
-    const small = document.createElement('small');
-    small.style.opacity = '0.65';
-    small.textContent = (NOMES_CAT[gasto.categoria] || String(gasto.categoria ?? 'outros'));
-    metaLinha.appendChild(small);
-
-    // Saídas em pix/débito ou boleto podem alternar pago <-> pendente com 1 clique
-    if (gasto.tipo === 'saida' && gasto.meio !== 'credito') {
-        const btnPago = document.createElement('button');
-        btnPago.type = 'button';
-        btnPago.className = `btn-status-pago ${gasto.pago ? 'pago' : 'pendente'}`;
-        btnPago.dataset.acao = 'toggle-pago';
-        btnPago.dataset.id = gasto.id;
-        btnPago.dataset.mes = mes;
-        btnPago.textContent = gasto.pago ? 'pago ✓' : 'pendente';
-        btnPago.title = gasto.pago ? 'marcar como pendente' : 'marcar como pago';
-        metaLinha.appendChild(btnPago);
-    }
-
-    tdLocal.appendChild(metaLinha);
-
-    const tdValor = document.createElement('td');
-    tdValor.style.textAlign = 'right';
-    tdValor.style.fontWeight = 'bold';
+    const valorWrap = document.createElement('div');
+    valorWrap.className = 'lanc-valor-wrap';
+    const valorEl = document.createElement('span');
+    valorEl.className = 'lanc-valor';
     const valorNum = Number(gasto.valor) || 0;
     if (gasto.tipo === 'entrada') {
-        tdValor.classList.add('valor-entrada');
-        tdValor.textContent = `+ ${brl.format(valorNum)}`;
+        valorEl.classList.add('valor-entrada');
+        valorEl.textContent = `+ ${brl.format(valorNum)}`;
     } else {
-        tdValor.textContent = brl.format(valorNum);
+        valorEl.textContent = brl.format(valorNum);
     }
 
-    const tdAcao = document.createElement('td');
-    tdAcao.style.textAlign = 'center';
     const btn = document.createElement('button');
     btn.className = 'btn-delete';
     btn.type = 'button';
@@ -427,10 +437,54 @@ function criarLinhaGasto(gasto, mes) {
     const icone = document.createElement('i');
     icone.className = 'ph ph-trash';
     btn.appendChild(icone);
-    tdAcao.appendChild(btn);
 
-    tr.append(tdData, tdLocal, tdValor, tdAcao);
-    return tr;
+    valorWrap.append(valorEl, btn);
+    topo.append(tituloWrap, valorWrap);
+
+    // Linha inferior: data · categoria · forma de pagamento · status pago/pendente
+    const sub = document.createElement('div');
+    sub.className = 'lanc-sub';
+
+    const dataEl = document.createElement('span');
+    dataEl.className = 'lanc-data';
+    dataEl.textContent = `${dd}/${mm}`;
+
+    const sep = document.createElement('span');
+    sep.className = 'lanc-sep';
+    sep.textContent = '·';
+
+    const catEl = document.createElement('span');
+    catEl.className = 'lanc-cat';
+    catEl.textContent = NOMES_CAT[gasto.categoria] || String(gasto.categoria ?? 'outros');
+
+    sub.append(dataEl, sep, catEl);
+
+    if (gasto.tipo === 'entrada') {
+        const tagEnt = document.createElement('span');
+        tagEnt.className = 'tag-entrada';
+        tagEnt.textContent = 'entrada';
+        sub.appendChild(tagEnt);
+    } else {
+        const tagMeio = document.createElement('span');
+        tagMeio.className = 'tag-meio';
+        tagMeio.textContent = gasto.meio === 'pix' ? 'pix' : (NOMES_MEIO[gasto.meio] || 'crédito');
+        sub.appendChild(tagMeio);
+
+        if (gasto.meio !== 'credito') {
+            const btnPago = document.createElement('button');
+            btnPago.type = 'button';
+            btnPago.className = `btn-status-pago ${gasto.pago ? 'pago' : 'pendente'}`;
+            btnPago.dataset.acao = 'toggle-pago';
+            btnPago.dataset.id = gasto.id;
+            btnPago.dataset.mes = mes;
+            btnPago.textContent = gasto.pago ? 'pago ✓' : 'pendente';
+            btnPago.title = gasto.pago ? 'marcar como pendente' : 'marcar como pago';
+            sub.appendChild(btnPago);
+        }
+    }
+
+    card.append(topo, sub);
+    return card;
 }
 
 function passaNoFiltro(gasto) {
@@ -449,15 +503,12 @@ function renderizarTabela(mesDesejado) {
             corpoTabela.appendChild(criarLinhaGasto(gasto, mesDesejado));
         }
     } else {
-        const tr = document.createElement('tr');
-        const td = document.createElement('td');
-        td.colSpan = 4;
-        td.style.cssText = 'text-align: center; padding: 20px; opacity: 0.6;';
-        td.textContent = filtroAtivo === 'todos'
+        const p = document.createElement('p');
+        p.className = 'lancamento-vazio';
+        p.textContent = filtroAtivo === 'todos'
             ? 'nenhum lançamento por aqui ₍ᐢ•ﻌ•ᐢ₎ ⋆˚'
             : 'nada nesse filtro neste mês ₍ᐢ•ﻌ•ᐢ₎';
-        tr.appendChild(td);
-        corpoTabela.appendChild(tr);
+        corpoTabela.appendChild(p);
     }
 }
 
@@ -724,12 +775,15 @@ function abrirModalAuth(modo = 'signup') {
     definirModoAuth(modo);
     $('authForm').reset();
     mostrarErroAuth('');
+    registrarModalNoHistorico('auth');
     authModal.classList.add('active');
 }
 
-function fecharModalAuth() {
+function fecharModalAuth(porPopstate = false) {
     authModal.classList.remove('active');
     mostrarErroAuth('');
+    if (!porPopstate) limparModalDoHistorico('auth');
+    else if (modalHistoricoAtivo === 'auth') modalHistoricoAtivo = null;
 }
 
 function atualizarUIAccount(user) {
@@ -835,10 +889,11 @@ $('btnHeaderAuth').addEventListener('click', () => {
     else abrirModalAuth('signup');
 });
 $('btnConfigAuth').addEventListener('click', () => {
-    fecharModalConfig();
+    fecharModalConfig(true);
     abrirModalAuth('signup');
 });
-$('btnCloseAuthModal').addEventListener('click', fecharModalAuth);
+$('btnCloseAuthModal').addEventListener('click', () => fecharModalAuth());
+$('btnCloseAuthModalX').addEventListener('click', () => fecharModalAuth());
 authModal.addEventListener('click', (e) => {
     if (e.target === authModal) fecharModalAuth();
 });

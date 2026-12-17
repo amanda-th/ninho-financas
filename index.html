@@ -26,7 +26,12 @@
 
 <div id="configModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-content">
-        <h3 id="modalTitle">configurações ⋆˚꩜｡</h3>
+        <div class="modal-header">
+            <h3 id="modalTitle">configurações ⋆˚꩜｡</h3>
+            <button type="button" id="btnCloseModalX" class="btn-modal-close" aria-label="fechar configurações" title="fechar">
+                <i class="ph ph-x" aria-hidden="true"></i>
+            </button>
+        </div>
         <p id="modalSubtitle">ajuste suas preferências e metas ♡</p>
 
         <form id="configForm">
@@ -218,7 +223,12 @@
 <!-- Modal de conta (opcional: salvar dados na nuvem com Google ou e-mail) -->
 <div id="authModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
     <div class="modal-content auth-modal-content">
-        <h3 id="authModalTitle">salvar na nuvem ☁</h3>
+        <div class="modal-header">
+            <h3 id="authModalTitle">salvar na nuvem ☁</h3>
+            <button type="button" id="btnCloseAuthModalX" class="btn-modal-close" aria-label="fechar" title="fechar">
+                <i class="ph ph-x" aria-hidden="true"></i>
+            </button>
+        </div>
         <p id="authModalSubtitle">acesse seu ninho de qualquer celular ou computador (˶ᵔ ᵕ ᵔ˶)</p>
 
         <button type="button" id="btnGoogleAuth" class="btn-google">
@@ -473,24 +483,14 @@
                     <button type="button" class="filtro-pill active" data-filtro="todos" role="tab" aria-selected="true">todos</button>
                     <button type="button" class="filtro-pill" data-filtro="entrada" role="tab" aria-selected="false">entradas</button>
                     <button type="button" class="filtro-pill" data-filtro="credito" role="tab" aria-selected="false">crédito</button>
-                    <button type="button" class="filtro-pill" data-filtro="pix" role="tab" aria-selected="false">pix/débito</button>
+                    <button type="button" class="filtro-pill" data-filtro="pix" role="tab" aria-selected="false">pix</button>
                     <button type="button" class="filtro-pill" data-filtro="boleto" role="tab" aria-selected="false">boletos</button>
                     <button type="button" class="filtro-pill" data-filtro="pendentes" role="tab" aria-selected="false">pendentes</button>
                 </div>
 
-                <table>
-                    <thead>
-                        <tr>
-                            <th>data</th>
-                            <th>descrição / detalhes</th>
-                            <th style="text-align: right;">valor</th>
-                            <th><span style="position:absolute;left:-9999px;">ações</span></th>
-                        </tr>
-                    </thead>
-                    <tbody id="corpoTabela">
-                        <!-- Preenchido via JS -->
-                    </tbody>
-                </table>
+                <div class="lista-lancamentos" id="corpoTabela" role="list">
+                    <!-- Preenchido via JS -->
+                </div>
             </div>
         </section>
     </div>
