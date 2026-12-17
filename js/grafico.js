@@ -11,18 +11,22 @@ export const NOMES_CAT = {
     alimentacao: 'alimentação',
     saude: 'saúde/beleza',
     lazer: 'lazer',
-    outros: 'outros'
+    contas: 'contas / fixas',
+    outros: 'outros',
+    salario: 'salário / mesada',
+    freela: 'freela / extra',
+    presente: 'presente / reembolso'
 };
 
-// Seis cores por tema, na ordem das categorias. Todas têm contraste mínimo de 2,6:1
+// Sete cores por tema, na ordem das categorias de saída. Todas têm contraste mínimo de 2,6:1
 // contra o cartão claro, para as fatias aparecerem bem mesmo sem a legenda.
 const CORES = {
-    '': ['#d68190', '#72a0ca', '#c08f55', '#71a781', '#a18ed3', '#c38f74'],
-    'theme-peachy-glow': ['#087e8b', '#ff5a5f', '#c1839f', '#5c8f99', '#e08b6f', '#6b6b6b'],
-    'theme-summer-dream': ['#967aa1', '#5a6fa8', '#c48ea6', '#7b87b8', '#b08ec2', '#6a8599'],
-    'theme-ocean-pearl': ['#47aca1', '#6b9cd7', '#c68997', '#b69451', '#a28fd8', '#71a978'],
-    'theme-fresh-greens': ['#78a953', '#c09151', '#59aa91', '#d18690', '#779ecf', '#ad9b4b'],
-    'theme-cozy-earth': ['#7e9f88', '#bf8d70', '#a190ba', '#b38d8d', '#7a9cb1', '#a49662']
+    '': ['#d68190', '#72a0ca', '#c08f55', '#71a781', '#a18ed3', '#d48b6a', '#c38f74'],
+    'theme-peachy-glow': ['#087e8b', '#ff5a5f', '#c1839f', '#5c8f99', '#e08b6f', '#8c6d9e', '#6b6b6b'],
+    'theme-summer-dream': ['#967aa1', '#5a6fa8', '#c48ea6', '#7b87b8', '#b08ec2', '#6a8f8f', '#6a8599'],
+    'theme-ocean-pearl': ['#47aca1', '#6b9cd7', '#c68997', '#b69451', '#a28fd8', '#d08b6c', '#71a978'],
+    'theme-fresh-greens': ['#78a953', '#c09151', '#59aa91', '#d18690', '#779ecf', '#9c86c4', '#ad9b4b'],
+    'theme-cozy-earth': ['#7e9f88', '#bf8d70', '#a190ba', '#b38d8d', '#7a9cb1', '#c29b5b', '#a49662']
 };
 
 const cssVar = (nome) => getComputedStyle(document.documentElement).getPropertyValue(nome).trim();

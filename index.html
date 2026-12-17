@@ -31,12 +31,12 @@
 
         <form id="configForm">
             <div class="form-group">
-                <label for="configLimite">meta de gastos do ciclo (r$) ✧</label>
+                <label for="configLimite">meta da fatura do cartão (r$) ✧</label>
                 <input type="number" id="configLimite" step="0.01" min="0.01" required>
             </div>
 
             <div class="form-group">
-                <label for="configDia">que dia você quer virar o ciclo? (1 a 31) ⋆</label>
+                <label for="configDia">dia de virada da fatura do cartão (1 a 31) ⋆</label>
                 <input type="number" id="configDia" min="1" max="31" required>
             </div>
 
@@ -158,6 +158,7 @@
                     <option value="alimentacao">alimentação</option>
                     <option value="saude">saúde</option>
                     <option value="lazer">lazer</option>
+                    <option value="contas">contas / fixas</option>
                     <option value="outros">outros</option>
                 </select>
             </div>
@@ -169,6 +170,7 @@
                     <option value="alimentacao">alimentação</option>
                     <option value="saude">saúde</option>
                     <option value="lazer">lazer</option>
+                    <option value="contas">contas / fixas</option>
                     <option value="outros">outros</option>
                 </select>
             </div>
@@ -180,6 +182,7 @@
                     <option value="alimentacao">alimentação</option>
                     <option value="saude">saúde</option>
                     <option value="lazer">lazer</option>
+                    <option value="contas">contas / fixas</option>
                     <option value="outros">outros</option>
                 </select>
             </div>
@@ -274,8 +277,17 @@
     </div>
 
     <div class="app-layout">
-        <section class="panel-registrar" aria-label="registrar gasto">
-            <h3 style="font-size: 1.1em; color: var(--primary-ink); margin-bottom: 8px; margin-top: 0;">registrar gasto ˖ ࣪⊹</h3>
+        <section class="panel-registrar" aria-label="novo lançamento">
+            <h3 style="font-size: 1.1em; color: var(--primary-ink); margin-bottom: 10px; margin-top: 0;">novo lançamento ˖ ࣪⊹</h3>
+
+            <div class="tipo-tabs" role="tablist" aria-label="tipo de lançamento">
+                <button type="button" class="tipo-tab active" id="btnTipoSaida" data-tipo="saida" role="tab" aria-selected="true">
+                    <i class="ph ph-arrow-up-right" aria-hidden="true"></i> saída
+                </button>
+                <button type="button" class="tipo-tab" id="btnTipoEntrada" data-tipo="entrada" role="tab" aria-selected="false">
+                    <i class="ph ph-arrow-down-left" aria-hidden="true"></i> entrada
+                </button>
+            </div>
 
             <div class="quick-add-container" id="containerAtalhos">
                 <!-- Preenchido via JS -->
@@ -284,17 +296,26 @@
             <form id="financeForm">
                 <div class="form-group">
                     <label for="valor">valor (r$)</label>
-                    <input type="number" id="valor" step="0.01" placeholder="ex: 45.90" required>
+                    <input type="number" id="valor" step="0.01" min="0.01" placeholder="ex: 45.90" required>
                 </div>
 
                 <div class="form-group">
-                    <label for="local">local / descrição</label>
+                    <label for="local" id="labelLocal">local / descrição</label>
                     <input type="text" id="local" placeholder="ex: mercado" required>
                 </div>
 
                 <div class="form-group">
-                    <label for="dataGasto">data da compra</label>
+                    <label for="dataGasto" id="labelData">data</label>
                     <input type="date" id="dataGasto" required>
+                </div>
+
+                <div class="form-group" id="grupoMeio">
+                    <label for="meioPagamento">forma de pagamento</label>
+                    <select id="meioPagamento">
+                        <option value="credito">cartão de crédito</option>
+                        <option value="pix">pix / débito</option>
+                        <option value="boleto">boleto / conta fixa</option>
+                    </select>
                 </div>
 
                 <div class="form-group">
@@ -305,11 +326,12 @@
                         <option value="alimentacao">alimentação fora</option>
                         <option value="saude">saúde/beleza</option>
                         <option value="lazer">lazer / assinaturas</option>
+                        <option value="contas">contas / fixas</option>
                         <option value="outros">outros</option>
                     </select>
                 </div>
 
-                <div class="form-group">
+                <div class="form-group" id="grupoParcelas">
                     <label class="checkbox-group">
                         <input type="checkbox" id="isParcelado">
                         compra parcelada? ₍ᐢ•ﻌ•ᐢ₎
@@ -327,7 +349,14 @@
                     </div>
                 </div>
 
-                <button type="submit">registrar ⋆｡˚</button>
+                <div class="form-group" id="grupoStatusPago" hidden>
+                    <label class="checkbox-group">
+                        <input type="checkbox" id="isPago" checked>
+                        já foi pago? ✓
+                    </label>
+                </div>
+
+                <button type="submit" id="btnRegistrar">registrar saída ⋆｡˚</button>
             </form>
         </section>
 
@@ -335,21 +364,84 @@
 
         <section class="panel-resumo" aria-label="resumo e histórico">
             <div class="dashboard">
-                <div class="progress-text">
+                <div class="dashboard-top">
                     <div class="bloco-fatura">
-                        <span>fatura ✧</span>
-                        <input type="month" id="filtroMes" class="input-mes" aria-label="Mês da fatura">
+                        <span>mês ✧</span>
+                        <input type="month" id="filtroMes" class="input-mes" aria-label="Mês de referência">
                     </div>
-                    <span id="valorTotal" class="valor-total">R$ 0,00 / R$ 0,00</span>
+                    <span id="badgePendentes" class="badge-pendentes" hidden></span>
                 </div>
-                <div class="progress-bg">
-                    <div class="progress-fill" id="barraProgresso"></div>
+
+                <div class="resumo-cards">
+                    <div class="resumo-card card-entrada">
+                        <span class="resumo-label"><i class="ph ph-arrow-down-left" aria-hidden="true"></i> entradas</span>
+                        <strong id="resumoEntradas">R$ 0,00</strong>
+                    </div>
+                    <div class="resumo-card card-saida">
+                        <span class="resumo-label"><i class="ph ph-arrow-up-right" aria-hidden="true"></i> saídas</span>
+                        <strong id="resumoSaidas">R$ 0,00</strong>
+                    </div>
+                    <div class="resumo-card card-saldo" id="cardSaldo">
+                        <span class="resumo-label"><i class="ph ph-wallet" aria-hidden="true"></i> saldo</span>
+                        <strong id="resumoSaldo">R$ 0,00</strong>
+                    </div>
+                </div>
+
+                <div class="fatura-bloco">
+                    <div class="progress-text">
+                        <span class="fatura-titulo"><i class="ph ph-credit-card" aria-hidden="true"></i> fatura do cartão</span>
+                        <span id="valorTotal" class="valor-total">R$ 0,00 / R$ 0,00</span>
+                    </div>
+                    <div class="progress-bg">
+                        <div class="progress-fill" id="barraProgresso"></div>
+                    </div>
+                    <div class="meios-resumo" id="meiosResumo">
+                        <span><i class="ph ph-pix-logo" aria-hidden="true"></i> pix/débito: <b id="totalPix">R$ 0,00</b></span>
+                        <span><i class="ph ph-barcode" aria-hidden="true"></i> boletos: <b id="totalBoleto">R$ 0,00</b></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="fixas-container" id="fixasContainer">
+                <div class="fixas-header">
+                    <h3><i class="ph ph-calendar-check" aria-hidden="true"></i> contas fixas do mês</h3>
+                    <button type="button" id="btnToggleFixaForm" class="btn-quick">
+                        <i class="ph ph-plus" aria-hidden="true"></i> nova conta fixa
+                    </button>
+                </div>
+
+                <form id="fixaForm" class="fixa-form" hidden>
+                    <div class="fixa-form-row">
+                        <input type="text" id="fixaNome" placeholder="ex: internet, celular..." aria-label="Nome da conta fixa" required style="flex: 2;">
+                        <input type="number" id="fixaValor" step="0.01" min="0.01" placeholder="valor (r$)" aria-label="Valor da conta fixa" required style="flex: 1;">
+                    </div>
+                    <div class="fixa-form-row">
+                        <input type="number" id="fixaDia" min="1" max="31" placeholder="dia venc." aria-label="Dia de vencimento" required style="flex: 1;">
+                        <select id="fixaMeio" aria-label="Forma de pagamento da conta fixa" style="flex: 1.4;">
+                            <option value="boleto">boleto / conta</option>
+                            <option value="pix">pix / débito</option>
+                            <option value="credito">cartão de crédito</option>
+                        </select>
+                        <select id="fixaCat" aria-label="Categoria da conta fixa" style="flex: 1.4;">
+                            <option value="contas">contas / fixas</option>
+                            <option value="lazer">lazer / assinaturas</option>
+                            <option value="saude">saúde/beleza</option>
+                            <option value="transporte">transporte</option>
+                            <option value="mercado">mercado</option>
+                            <option value="outros">outros</option>
+                        </select>
+                    </div>
+                    <button type="submit" class="btn-fixa-salvar">salvar conta fixa ♡</button>
+                </form>
+
+                <div class="lista-fixas" id="listaFixas">
+                    <!-- Preenchido via JS -->
                 </div>
             </div>
 
             <div class="resumo-insights">
                 <div class="chart-container" id="chartContainer">
-                    <h3 class="chart-title">gastos por categoria ⋆˚࿔</h3>
+                    <h3 class="chart-title">saídas por categoria ⋆˚࿔</h3>
                     <div class="chart-wrap">
                         <canvas id="meuGrafico" aria-label="gráfico de gastos por categoria" role="img"></canvas>
                     </div>
@@ -362,7 +454,7 @@
 
             <div class="historico-container">
                 <div class="historico-header">
-                    <h3>histórico deste ciclo ⋆˚࿔</h3>
+                    <h3>lançamentos do mês ⋆˚࿔</h3>
 
                     <div style="display: flex; gap: 8px;">
                         <input type="file" id="inputImportCSV" accept=".csv,text/csv" style="display: none;">
@@ -376,11 +468,21 @@
                         </button>
                     </div>
                 </div>
+
+                <div class="filtro-pills" id="filtroTipoGroup" role="tablist" aria-label="filtrar lançamentos">
+                    <button type="button" class="filtro-pill active" data-filtro="todos" role="tab" aria-selected="true">todos</button>
+                    <button type="button" class="filtro-pill" data-filtro="entrada" role="tab" aria-selected="false">entradas</button>
+                    <button type="button" class="filtro-pill" data-filtro="credito" role="tab" aria-selected="false">crédito</button>
+                    <button type="button" class="filtro-pill" data-filtro="pix" role="tab" aria-selected="false">pix/débito</button>
+                    <button type="button" class="filtro-pill" data-filtro="boleto" role="tab" aria-selected="false">boletos</button>
+                    <button type="button" class="filtro-pill" data-filtro="pendentes" role="tab" aria-selected="false">pendentes</button>
+                </div>
+
                 <table>
                     <thead>
                         <tr>
                             <th>data</th>
-                            <th>local / categoria</th>
+                            <th>descrição / detalhes</th>
                             <th style="text-align: right;">valor</th>
                             <th><span style="position:absolute;left:-9999px;">ações</span></th>
                         </tr>

@@ -1,6 +1,8 @@
 import { pad2, parseData } from './datas.js';
 
-export const CATEGORIAS = ['mercado', 'transporte', 'alimentacao', 'saude', 'lazer', 'outros'];
+export const CATEGORIAS = ['mercado', 'transporte', 'alimentacao', 'saude', 'lazer', 'contas', 'outros', 'salario', 'freela', 'presente'];
+const TIPOS_VALIDOS = ['saida', 'entrada'];
+const MEIOS_VALIDOS = ['credito', 'pix', 'boleto'];
 
 const INICIO_DE_FORMULA = /^[=+\-@\t\r]/;
 
@@ -15,12 +17,15 @@ function celula(texto) {
 
 export function gerarCSV(gastos) {
     const ordenados = [...gastos].sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
-    const linhas = ['Data,Local,Categoria,Valor,Parcela'];
+    const linhas = ['Data,Local,Categoria,Valor,Parcela,Tipo,Meio,Pago'];
     for (const g of ordenados) {
         const { ano, mes, dia } = parseData(g.data);
         const data = `${pad2(dia)}/${pad2(mes)}/${ano}`;
         const parcela = g.parcelado ? `${g.parcelaAtual}/${g.parcelaTotal}` : 'Nao';
-        linhas.push([data, celula(g.local), g.categoria, Number(g.valor).toFixed(2), parcela].join(','));
+        const tipo = g.tipo === 'entrada' ? 'entrada' : 'saida';
+        const meio = tipo === 'entrada' ? 'pix' : (MEIOS_VALIDOS.includes(g.meio) ? g.meio : 'credito');
+        const pago = g.pago === false ? 'Nao' : 'Sim';
+        linhas.push([data, celula(g.local), g.categoria, Number(g.valor).toFixed(2), parcela, tipo, meio, pago].join(','));
     }
     // BOM para o Excel reconhecer acentos em UTF-8
     return '\uFEFF' + linhas.join('\r\n') + '\r\n';
@@ -100,7 +105,7 @@ export function lerCSV(texto) {
     let ignoradas = 0;
 
     for (const cols of dados) {
-        const [dataCsv, localCsv, categoriaCsv, valorCsv, parcelaCsv] = cols;
+        const [dataCsv, localCsv, categoriaCsv, valorCsv, parcelaCsv, tipoCsv, meioCsv, pagoCsv] = cols;
         const data = lerData(dataCsv);
         const valor = lerValor(valorCsv);
         const parcela = lerParcela(parcelaCsv);
@@ -109,14 +114,25 @@ export function lerCSV(texto) {
         if (!data || Number.isNaN(valor) || !parcela || !local) { ignoradas++; continue; }
 
         const categoria = (categoriaCsv || '').trim().toLowerCase();
+        const tipoRaw = (tipoCsv || '').trim().toLowerCase();
+        const meioRaw = (meioCsv || '').trim().toLowerCase();
+        const pagoRaw = (pagoCsv || '').trim().toLowerCase();
+
+        const tipo = TIPOS_VALIDOS.includes(tipoRaw) ? tipoRaw : 'saida';
+        const meio = tipo === 'entrada' ? 'pix' : (MEIOS_VALIDOS.includes(meioRaw) ? meioRaw : 'credito');
+        const pago = /^n[aã]o$|^false$|^0$/i.test(pagoRaw) ? false : true;
+
         gastos.push({
             data,
             local,
             categoria: CATEGORIAS.includes(categoria) ? categoria : 'outros',
             valor,
-            parcelado: parcela.parcelado,
-            parcelaAtual: parcela.atual,
-            parcelaTotal: parcela.total
+            tipo,
+            meio,
+            pago,
+            parcelado: tipo === 'saida' && meio === 'credito' ? parcela.parcelado : false,
+            parcelaAtual: tipo === 'saida' && meio === 'credito' ? parcela.atual : 1,
+            parcelaTotal: tipo === 'saida' && meio === 'credito' ? parcela.total : 1
         });
     }
 

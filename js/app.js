@@ -8,7 +8,7 @@ import {
     onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { db, auth } from './firebase.js';
-import { hojeLocal, horaLocal, somarMeses, mesDaFatura, diasRestantesNoCiclo, diasNoCiclo, diasEntre } from './datas.js';
+import { pad2, hojeLocal, horaLocal, ultimoDiaDoMes, somarMeses, mesDaFatura, diasRestantesNoCiclo, diasNoCiclo, diasEntre } from './datas.js';
 import { gerarCSV, lerCSV } from './csv.js';
 import { NOMES_CAT, desenharGrafico, destruirGrafico } from './grafico.js';
 import {
@@ -18,9 +18,13 @@ import {
     lerFaturasLocal,
     lerFaturaMesLocal,
     adicionarGastosLocal,
+    atualizarGastoLocal,
     removerGastoLocal,
     removerGastosLocal,
     removerMesLocal,
+    lerContasFixasLocal,
+    salvarContaFixaLocal,
+    removerContaFixaLocal,
     contarGastosLocais,
     temDadosLocais,
     limparDadosLocais
@@ -53,9 +57,48 @@ let usuarioAtual = null;
 let modoAuth = 'signup'; // 'signup' | 'login'
 let acabouDeLogar = false;
 let usuarioEscolheuMes = false;
+let tipoLancamento = 'saida'; // 'saida' | 'entrada'
+let filtroAtivo = 'todos'; // 'todos' | 'entrada' | 'credito' | 'pix' | 'boleto' | 'pendentes'
 let unsubFatura = null;
 let unsubConfig = null;
+let unsubFixas = null;
 let gastosAtuais = [];
+let contasFixasAtuais = [];
+
+const CATEGORIAS_SAIDA = [
+    { value: 'mercado', label: 'mercado' },
+    { value: 'transporte', label: 'transporte' },
+    { value: 'alimentacao', label: 'alimentação fora' },
+    { value: 'saude', label: 'saúde/beleza' },
+    { value: 'lazer', label: 'lazer / assinaturas' },
+    { value: 'contas', label: 'contas / fixas' },
+    { value: 'outros', label: 'outros' }
+];
+const CATEGORIAS_ENTRADA = [
+    { value: 'salario', label: 'salário / mesada' },
+    { value: 'freela', label: 'freela / extra' },
+    { value: 'presente', label: 'presente / reembolso' },
+    { value: 'outros', label: 'outras entradas' }
+];
+const NOMES_MEIO = {
+    credito: 'crédito',
+    pix: 'pix/débito',
+    boleto: 'boleto'
+};
+
+function normalizarLancamento(g) {
+    const tipo = g.tipo === 'entrada' ? 'entrada' : 'saida';
+    const meio = tipo === 'entrada' ? 'pix' : (NOMES_MEIO[g.meio] ? g.meio : 'credito');
+    const pago = g.pago === false ? false : true;
+    return { ...g, tipo, meio, pago };
+}
+
+function mesDoLancamento(dataIso, tipo, meio) {
+    if (tipo === 'saida' && meio === 'credito') {
+        return mesDaFatura(dataIso, userConfig.diaFechamento);
+    }
+    return dataIso.slice(0, 7);
+}
 
 const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -229,12 +272,18 @@ function aplicarConfiguracoesNaTela() {
 }
 
 // ---------- Análise e gráfico ----------
-function gerarAnaliseInteligente(dadosCategorias, totalGasto, mesDesejado, listaGastos) {
+function gerarAnaliseInteligente(dadosCategorias, totalSaidas, totalCredito, totalEntradas, mesDesejado, listaGastos) {
     const aiBox = $('aiFeedback');
 
-    if (totalGasto === 0) {
-        aiBox.textContent = "fatura sem lançamentos (˶ᵔ ᵕ ᵔ˶) ótimo momento pra planejar os próximos passos ⋆˚✿";
+    if (totalSaidas === 0 && totalEntradas === 0) {
+        aiBox.textContent = "mês sem lançamentos (˶ᵔ ᵕ ᵔ˶) ótimo momento pra planejar seus próximos passos ⋆˚✿";
         chartContainer.style.display = 'none';
+        return;
+    }
+
+    if (totalSaidas === 0) {
+        chartContainer.style.display = 'none';
+        aiBox.innerHTML = `<i class="ph-fill ph-sparkle"></i> você registrou <span class="destaque">${brl.format(totalEntradas)}</span> de entradas e nenhuma saída ainda (˶ᵔ ᵕ ᵔ˶)`;
         return;
     }
 
@@ -243,7 +292,7 @@ function gerarAnaliseInteligente(dadosCategorias, totalGasto, mesDesejado, lista
     const labels = Object.keys(dadosCategorias);
     const valores = Object.values(dadosCategorias);
 
-    desenharGrafico($('meuGrafico'), dadosCategorias, totalGasto);
+    desenharGrafico($('meuGrafico'), dadosCategorias, totalSaidas);
 
     let maiorCategoria = labels[0];
     let maiorValor = valores[0];
@@ -252,24 +301,24 @@ function gerarAnaliseInteligente(dadosCategorias, totalGasto, mesDesejado, lista
     }
 
     // Todo o HTML abaixo é montado só com texto fixo e números formatados por nós
-    const porcentagemTotal = ((totalGasto / userConfig.limite) * 100).toFixed(0);
-    let dica = `consumo: <span class="destaque">${porcentagemTotal}%</span> da meta de ${brl.format(userConfig.limite)} ✧ `;
+    const porcentagemCartao = ((totalCredito / userConfig.limite) * 100).toFixed(0);
+    let dica = `cartão: <span class="destaque">${porcentagemCartao}%</span> da meta de ${brl.format(userConfig.limite)} ✧ `;
 
     const mesAtual = mesAtualReal();
     if (mesDesejado === mesAtual) {
         const hoje = hojeLocal();
         const diasRestantes = diasRestantesNoCiclo(hoje, userConfig.diaFechamento);
-        const saldoDisponivel = userConfig.limite - totalGasto;
+        const saldoDisponivel = userConfig.limite - totalCredito;
 
         if (saldoDisponivel > 0 && diasRestantes > 0) {
             const mediaDiaria = saldoDisponivel / diasRestantes;
             const textoDiasRestantes = diasRestantes === 1 ? 'falta 1 dia' : `faltam ${diasRestantes} dias`;
-            dica += `<br><br><i class="ph-fill ph-hourglass-high"></i> <b>ritmo ideal:</b> ${textoDiasRestantes} pra virar a fatura. limite seguro: <b>${brl.format(mediaDiaria)}</b>/dia ⋆˚`;
+            dica += `<br><br><i class="ph-fill ph-hourglass-high"></i> <b>ritmo ideal (cartão):</b> ${textoDiasRestantes} pra virar a fatura. limite seguro: <b>${brl.format(mediaDiaria)}</b>/dia ⋆˚`;
 
-            // Último gasto que já aconteceu (ignora parcelas com data futura dentro do ciclo)
-            const ultimo = listaGastos.find((g) => g.data.split('T')[0] <= hoje);
-            if (ultimo) {
-                const diasSemGastar = diasEntre(ultimo.data.split('T')[0], hoje);
+            // Último gasto no cartão que já aconteceu
+            const ultimoCartao = listaGastos.find((g) => g.tipo === 'saida' && g.meio === 'credito' && g.data.split('T')[0] <= hoje);
+            if (ultimoCartao) {
+                const diasSemGastar = diasEntre(ultimoCartao.data.split('T')[0], hoje);
                 if (diasSemGastar > 0) {
                     const totalDiasCiclo = diasNoCiclo(hoje, userConfig.diaFechamento);
                     const cotaDiariaOriginal = userConfig.limite / totalDiasCiclo;
@@ -279,7 +328,7 @@ function gerarAnaliseInteligente(dadosCategorias, totalGasto, mesDesejado, lista
                 }
             }
         } else if (saldoDisponivel <= 0) {
-            dica += `<br><br><i class="ph-fill ph-warning-circle" style="color: var(--danger);"></i> <b>alerta:</b> o limite acabou (╥﹏╥) congela o cartão até o fechamento`;
+            dica += `<br><br><i class="ph-fill ph-warning-circle" style="color: var(--danger);"></i> <b>alerta:</b> a meta do cartão acabou (╥﹏╥) segura o cartão até virar o ciclo`;
         }
     } else if (mesDesejado > mesAtual) {
         dica += `<br><br><i class="ph-fill ph-calendar-dots"></i> <i>exibindo um próximo ciclo (gastos ou parcelas agendadas) ✧</i>`;
@@ -287,40 +336,85 @@ function gerarAnaliseInteligente(dadosCategorias, totalGasto, mesDesejado, lista
         dica += `<br><br><i class="ph-fill ph-clock-counter-clockwise"></i> <i>exibindo o histórico de um ciclo passado ₍ᐢ•ﻌ•ᐢ₎</i>`;
     }
 
+    if (totalEntradas > 0) {
+        const saldo = totalEntradas - totalSaidas;
+        if (saldo >= 0) {
+            dica += `<br><br><i class="ph-fill ph-wallet"></i> saldo do mês: <span class="destaque">+${brl.format(saldo)}</span> livre até agora ♡`;
+        } else {
+            dica += `<br><br><i class="ph-fill ph-warning-circle" style="color: var(--danger);"></i> atenção: saídas passaram das entradas em <b>${brl.format(Math.abs(saldo))}</b>`;
+        }
+    }
+
     if (maiorCategoria === 'mercado') {
         dica += `<br><br><i class="ph-fill ph-shopping-cart"></i> o maior gasto foi com <span class="destaque">mercado</span> (${brl.format(maiorValor)}).`;
     } else {
-        dica += `<br><br><i class="ph-fill ph-magnifying-glass"></i> o maior ralo financeiro deste ciclo foi <span class="destaque">${NOMES_CAT[maiorCategoria] || maiorCategoria}</span> (${brl.format(maiorValor)}).`;
+        dica += `<br><br><i class="ph-fill ph-magnifying-glass"></i> o maior ralo financeiro deste mês foi <span class="destaque">${NOMES_CAT[maiorCategoria] || maiorCategoria}</span> (${brl.format(maiorValor)}).`;
     }
     aiBox.innerHTML = dica;
 }
 
-// ---------- Tabela ----------
+// ---------- Tabela e filtros ----------
 function criarLinhaGasto(gasto, mes) {
     const [, mm, dd] = gasto.data.split('T')[0].split('-');
     const tr = document.createElement('tr');
+    if (gasto.tipo === 'saida' && !gasto.pago) tr.classList.add('linha-pendente');
 
     const tdData = document.createElement('td');
     tdData.textContent = `${dd}/${mm}`;
 
     const tdLocal = document.createElement('td');
     tdLocal.append(String(gasto.local ?? '') + ' ');
-    if (gasto.parcelado) {
-        const tag = document.createElement('span');
-        tag.className = 'tag-parcela';
-        tag.textContent = `${gasto.parcelaAtual}/${gasto.parcelaTotal}`;
-        tdLocal.appendChild(tag);
+    if (gasto.tipo === 'entrada') {
+        const tagEnt = document.createElement('span');
+        tagEnt.className = 'tag-entrada';
+        tagEnt.textContent = 'entrada';
+        tdLocal.appendChild(tagEnt);
+    } else {
+        if (gasto.parcelado) {
+            const tag = document.createElement('span');
+            tag.className = 'tag-parcela';
+            tag.textContent = `${gasto.parcelaAtual}/${gasto.parcelaTotal}`;
+            tdLocal.appendChild(tag);
+        }
+        const tagMeio = document.createElement('span');
+        tagMeio.className = 'tag-meio';
+        tagMeio.textContent = NOMES_MEIO[gasto.meio] || 'crédito';
+        tdLocal.appendChild(tagMeio);
     }
-    tdLocal.appendChild(document.createElement('br'));
+
+    const metaLinha = document.createElement('div');
+    metaLinha.className = 'meta-linha';
+
     const small = document.createElement('small');
-    small.style.opacity = '0.6';
+    small.style.opacity = '0.65';
     small.textContent = (NOMES_CAT[gasto.categoria] || String(gasto.categoria ?? 'outros'));
-    tdLocal.appendChild(small);
+    metaLinha.appendChild(small);
+
+    // Saídas em pix/débito ou boleto podem alternar pago <-> pendente com 1 clique
+    if (gasto.tipo === 'saida' && gasto.meio !== 'credito') {
+        const btnPago = document.createElement('button');
+        btnPago.type = 'button';
+        btnPago.className = `btn-status-pago ${gasto.pago ? 'pago' : 'pendente'}`;
+        btnPago.dataset.acao = 'toggle-pago';
+        btnPago.dataset.id = gasto.id;
+        btnPago.dataset.mes = mes;
+        btnPago.textContent = gasto.pago ? 'pago ✓' : 'pendente';
+        btnPago.title = gasto.pago ? 'marcar como pendente' : 'marcar como pago';
+        metaLinha.appendChild(btnPago);
+    }
+
+    tdLocal.appendChild(metaLinha);
 
     const tdValor = document.createElement('td');
     tdValor.style.textAlign = 'right';
     tdValor.style.fontWeight = 'bold';
-    tdValor.textContent = brl.format(Number(gasto.valor) || 0);
+    const valorNum = Number(gasto.valor) || 0;
+    if (gasto.tipo === 'entrada') {
+        tdValor.classList.add('valor-entrada');
+        tdValor.textContent = `+ ${brl.format(valorNum)}`;
+    } else {
+        tdValor.textContent = brl.format(valorNum);
+    }
 
     const tdAcao = document.createElement('td');
     tdAcao.style.textAlign = 'center';
@@ -329,7 +423,7 @@ function criarLinhaGasto(gasto, mes) {
     btn.type = 'button';
     btn.dataset.id = gasto.id;
     btn.dataset.mes = mes;
-    btn.setAttribute('aria-label', `apagar gasto: ${gasto.local ?? ''}`);
+    btn.setAttribute('aria-label', `apagar lançamento: ${gasto.local ?? ''}`);
     const icone = document.createElement('i');
     icone.className = 'ph ph-trash';
     btn.appendChild(icone);
@@ -339,25 +433,19 @@ function criarLinhaGasto(gasto, mes) {
     return tr;
 }
 
-function renderizarDashboard(dados, mesDesejado) {
-    const dadosCategorias = { mercado: 0, transporte: 0, alimentacao: 0, saude: 0, lazer: 0, outros: 0 };
-    let totalGasto = 0;
+function passaNoFiltro(gasto) {
+    if (filtroAtivo === 'todos') return true;
+    if (filtroAtivo === 'entrada') return gasto.tipo === 'entrada';
+    if (filtroAtivo === 'pendentes') return gasto.tipo === 'saida' && !gasto.pago;
+    return gasto.tipo === 'saida' && gasto.meio === filtroAtivo;
+}
 
-    gastosAtuais = dados
-        ? Object.keys(dados)
-            .map((key) => ({ id: key, ...dados[key] }))
-            .filter((g) => typeof g.data === 'string')
-            .sort((a, b) => (b.data < a.data ? -1 : b.data > a.data ? 1 : 0))
-        : [];
-
+function renderizarTabela(mesDesejado) {
     corpoTabela.replaceChildren();
+    const filtrados = gastosAtuais.filter(passaNoFiltro);
 
-    if (gastosAtuais.length) {
-        for (const gasto of gastosAtuais) {
-            const valor = Number(gasto.valor) || 0;
-            totalGasto += valor;
-            const cat = dadosCategorias[gasto.categoria] !== undefined ? gasto.categoria : 'outros';
-            dadosCategorias[cat] += valor;
+    if (filtrados.length) {
+        for (const gasto of filtrados) {
             corpoTabela.appendChild(criarLinhaGasto(gasto, mesDesejado));
         }
     } else {
@@ -365,18 +453,149 @@ function renderizarDashboard(dados, mesDesejado) {
         const td = document.createElement('td');
         td.colSpan = 4;
         td.style.cssText = 'text-align: center; padding: 20px; opacity: 0.6;';
-        td.textContent = 'nenhum gasto por aqui ₍ᐢ•ﻌ•ᐢ₎ ⋆˚';
+        td.textContent = filtroAtivo === 'todos'
+            ? 'nenhum lançamento por aqui ₍ᐢ•ﻌ•ᐢ₎ ⋆˚'
+            : 'nada nesse filtro neste mês ₍ᐢ•ﻌ•ᐢ₎';
         tr.appendChild(td);
         corpoTabela.appendChild(tr);
     }
+}
 
-    const porcentagem = Math.min((totalGasto / userConfig.limite) * 100, 100);
-    $('valorTotal').textContent = `${brl.format(totalGasto)} / ${brl.format(userConfig.limite)}`;
+// ---------- Contas fixas mensais ----------
+function renderizarContasFixas(mesDesejado) {
+    const lista = $('listaFixas');
+    lista.replaceChildren();
+
+    if (!contasFixasAtuais.length) {
+        const p = document.createElement('p');
+        p.className = 'fixa-vazia';
+        p.textContent = 'cadastre contas que se repetem todo mês (internet, celular, assinaturas...) pra marcar como pago em 1 clique ♡';
+        lista.appendChild(p);
+        return;
+    }
+
+    const ordenadas = [...contasFixasAtuais].sort((a, b) => (a.diaVencimento || 1) - (b.diaVencimento || 1));
+    for (const fixa of ordenadas) {
+        const lancamentoDoMes = gastosAtuais.find((g) => g.contaFixaId === fixa.id);
+        const jaPaga = Boolean(lancamentoDoMes && lancamentoDoMes.pago);
+
+        const item = document.createElement('div');
+        item.className = `fixa-item${jaPaga ? ' is-paga' : ''}`;
+
+        const info = document.createElement('div');
+        info.className = 'fixa-info';
+        const nome = document.createElement('span');
+        nome.className = 'fixa-nome';
+        nome.textContent = fixa.nome;
+        const meta = document.createElement('span');
+        meta.className = 'fixa-meta';
+        meta.textContent = `dia ${pad2(fixa.diaVencimento || 1)} · ${NOMES_MEIO[fixa.meio] || 'boleto'} · ${brl.format(Number(fixa.valor) || 0)}`;
+        info.append(nome, meta);
+
+        const acoes = document.createElement('div');
+        acoes.className = 'fixa-acoes';
+
+        const btnPagar = document.createElement('button');
+        btnPagar.type = 'button';
+        btnPagar.className = `btn-status-pago ${jaPaga ? 'pago' : 'pendente'}`;
+        btnPagar.dataset.acao = 'pagar-fixa';
+        btnPagar.dataset.fixaId = fixa.id;
+        btnPagar.dataset.mes = mesDesejado;
+        btnPagar.textContent = jaPaga ? 'pago ✓' : 'pagar ✓';
+        btnPagar.title = jaPaga ? 'desmarcar pagamento deste mês' : 'lançar como pago neste mês';
+
+        const btnApagar = document.createElement('button');
+        btnApagar.type = 'button';
+        btnApagar.className = 'btn-delete';
+        btnApagar.dataset.acao = 'apagar-fixa';
+        btnApagar.dataset.fixaId = fixa.id;
+        btnApagar.setAttribute('aria-label', `remover conta fixa: ${fixa.nome}`);
+        const icone = document.createElement('i');
+        icone.className = 'ph ph-trash';
+        btnApagar.appendChild(icone);
+
+        acoes.append(btnPagar, btnApagar);
+        item.append(info, acoes);
+        lista.appendChild(item);
+    }
+}
+
+function carregarContasFixas() {
+    if (unsubFixas) { unsubFixas(); unsubFixas = null; }
+    const mesAtual = filtroMes.value || mesAtualReal();
+
+    const processar = (dados) => {
+        contasFixasAtuais = dados
+            ? Object.keys(dados).map((id) => ({ id, ...dados[id] }))
+            : [];
+        renderizarContasFixas(filtroMes.value || mesAtual);
+    };
+
+    if (globalUid) {
+        unsubFixas = onValue(ref(db, `financas/${globalUid}/contasFixas`), (snap) => processar(snap.val()));
+    } else {
+        processar(lerContasFixasLocal());
+    }
+}
+
+function renderizarDashboard(dados, mesDesejado) {
+    const dadosCategorias = { mercado: 0, transporte: 0, alimentacao: 0, saude: 0, lazer: 0, contas: 0, outros: 0 };
+    let totalEntradas = 0;
+    let totalSaidas = 0;
+    let totalCredito = 0;
+    let totalPix = 0;
+    let totalBoleto = 0;
+    let qtdPendentes = 0;
+
+    gastosAtuais = dados
+        ? Object.keys(dados)
+            .map((key) => normalizarLancamento({ id: key, ...dados[key] }))
+            .filter((g) => typeof g.data === 'string')
+            .sort((a, b) => (b.data < a.data ? -1 : b.data > a.data ? 1 : 0))
+        : [];
+
+    for (const gasto of gastosAtuais) {
+        const valor = Number(gasto.valor) || 0;
+        if (gasto.tipo === 'entrada') {
+            totalEntradas += valor;
+        } else {
+            totalSaidas += valor;
+            if (gasto.meio === 'credito') totalCredito += valor;
+            else if (gasto.meio === 'pix') totalPix += valor;
+            else if (gasto.meio === 'boleto') totalBoleto += valor;
+            if (!gasto.pago) qtdPendentes++;
+            const cat = dadosCategorias[gasto.categoria] !== undefined ? gasto.categoria : 'outros';
+            dadosCategorias[cat] += valor;
+        }
+    }
+
+    const saldoMes = totalEntradas - totalSaidas;
+    $('resumoEntradas').textContent = brl.format(totalEntradas);
+    $('resumoSaidas').textContent = brl.format(totalSaidas);
+    $('resumoSaldo').textContent = `${saldoMes < 0 ? '-' : ''}${brl.format(Math.abs(saldoMes))}`;
+    $('cardSaldo').classList.toggle('negativo', saldoMes < 0);
+    $('cardSaldo').classList.toggle('positivo', saldoMes > 0);
+
+    const badgePend = $('badgePendentes');
+    if (qtdPendentes > 0) {
+        badgePend.hidden = false;
+        badgePend.textContent = `${qtdPendentes} ${qtdPendentes === 1 ? 'pendente' : 'pendentes'}`;
+    } else {
+        badgePend.hidden = true;
+    }
+
+    const porcentagem = Math.min((totalCredito / userConfig.limite) * 100, 100);
+    $('valorTotal').textContent = `${brl.format(totalCredito)} / ${brl.format(userConfig.limite)}`;
     const barra = $('barraProgresso');
     barra.style.width = `${porcentagem}%`;
     barra.style.backgroundColor = porcentagem >= 100 ? 'var(--danger)' : 'var(--primary-color)';
 
-    gerarAnaliseInteligente(dadosCategorias, totalGasto, mesDesejado, gastosAtuais);
+    $('totalPix').textContent = brl.format(totalPix);
+    $('totalBoleto').textContent = brl.format(totalBoleto);
+
+    renderizarTabela(mesDesejado);
+    renderizarContasFixas(mesDesejado);
+    gerarAnaliseInteligente(dadosCategorias, totalSaidas, totalCredito, totalEntradas, mesDesejado, gastosAtuais);
 }
 
 function carregarDashboard(mesDesejado) {
@@ -423,11 +642,11 @@ inputImportCSV.addEventListener('change', (e) => {
                 return;
             }
 
-            // Cada gasto vai para a fatura da sua própria data
+            // Cada lançamento vai para o mês/ciclo da sua própria data
             const updates = {};
             const meses = new Set();
             for (const gasto of gastos) {
-                const mes = mesDaFatura(gasto.data, userConfig.diaFechamento);
+                const mes = mesDoLancamento(gasto.data, gasto.tipo, gasto.meio);
                 const chave = globalUid
                     ? push(ref(db, `financas/${globalUid}/faturas/${mes}`)).key
                     : gerarIdLocal();
@@ -546,7 +765,9 @@ async function migrarDadosLocaisParaNuvem(uid) {
     if (!temDadosLocais()) return;
     const localConfig = lerConfigLocal();
     const localFaturas = lerFaturasLocal();
+    const localFixas = lerContasFixasLocal();
     const qtdGastos = contarGastosLocais();
+    const qtdFixas = Object.keys(localFixas).length;
 
     try {
         const snap = await get(ref(db, `financas/${uid}`));
@@ -556,15 +777,16 @@ async function migrarDadosLocaisParaNuvem(uid) {
                 config: localConfig ? { ...PADRAO, ...localConfig } : { ...PADRAO }
             };
             if (qtdGastos > 0) payload.faturas = localFaturas;
+            if (qtdFixas > 0) payload.contasFixas = localFixas;
             await set(ref(db, `financas/${uid}`), payload);
             limparDadosLocais();
             return;
         }
 
-        // Conta já existente na nuvem: só pergunta se houver gastos locais para mesclar
-        if (qtdGastos > 0 && acabouDeLogar) {
+        // Conta já existente na nuvem: só pergunta se houver gastos ou contas fixas locais para mesclar
+        if ((qtdGastos > 0 || qtdFixas > 0) && acabouDeLogar) {
             const querJuntar = confirm(
-                `você tem ${qtdGastos} gasto(s) salvos neste dispositivo. quer enviar eles para a sua conta na nuvem? ☁`
+                `você tem lançamentos salvos neste dispositivo. quer enviar eles para a sua conta na nuvem? ☁`
             );
             if (querJuntar) {
                 const updates = {};
@@ -572,11 +794,15 @@ async function migrarDadosLocaisParaNuvem(uid) {
                     if (!itens || typeof itens !== 'object') continue;
                     for (const gasto of Object.values(itens)) {
                         const chave = push(ref(db, `financas/${uid}/faturas/${mes}`)).key;
-                        updates[`${mes}/${chave}`] = gasto;
+                        updates[`faturas/${mes}/${chave}`] = gasto;
                     }
                 }
+                for (const fixa of Object.values(localFixas)) {
+                    const chave = push(ref(db, `financas/${uid}/contasFixas`)).key;
+                    updates[`contasFixas/${chave}`] = fixa;
+                }
                 if (Object.keys(updates).length) {
-                    await update(ref(db, `financas/${uid}/faturas`), updates);
+                    await update(ref(db, `financas/${uid}`), updates);
                 }
                 limparDadosLocais();
             }
@@ -597,6 +823,7 @@ function iniciarModoLocal() {
 
     aplicarConfiguracoesNaTela();
     if (!usuarioEscolheuMes || !filtroMes.value) filtroMes.value = mesAtualReal();
+    carregarContasFixas();
     carregarDashboard(filtroMes.value);
 }
 
@@ -674,6 +901,7 @@ iniciarModoLocal();
 onAuthStateChanged(auth, async (user) => {
     if (unsubConfig) { unsubConfig(); unsubConfig = null; }
     if (unsubFatura) { unsubFatura(); unsubFatura = null; }
+    if (unsubFixas) { unsubFixas(); unsubFixas = null; }
 
     if (!user) {
         acabouDeLogar = false;
@@ -688,6 +916,7 @@ onAuthStateChanged(auth, async (user) => {
     await migrarDadosLocaisParaNuvem(globalUid);
     acabouDeLogar = false;
 
+    carregarContasFixas();
     unsubConfig = onValue(ref(db, `financas/${globalUid}/config`), (snap) => {
         const primeiraVez = !snap.exists();
         userConfig = primeiraVez ? { ...PADRAO } : { ...PADRAO, ...snap.val() };
@@ -707,23 +936,191 @@ filtroMes.addEventListener('change', (e) => {
     carregarDashboard(e.target.value);
 });
 
-// ---------- Registrar gasto ----------
+// ---------- Filtros do histórico ----------
+$('filtroTipoGroup').addEventListener('click', (e) => {
+    const btn = e.target.closest('.filtro-pill');
+    if (!btn) return;
+    filtroAtivo = btn.dataset.filtro || 'todos';
+    document.querySelectorAll('.filtro-pill').forEach((pill) => {
+        const ativo = pill === btn;
+        pill.classList.toggle('active', ativo);
+        pill.setAttribute('aria-selected', String(ativo));
+    });
+    renderizarTabela(filtroMes.value || mesAtualReal());
+});
+
+// ---------- Contas fixas (criar / pagar / excluir) ----------
+$('btnToggleFixaForm').addEventListener('click', () => {
+    const form = $('fixaForm');
+    form.hidden = !form.hidden;
+    if (!form.hidden) $('fixaNome').focus();
+});
+
+$('fixaForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nome = $('fixaNome').value.trim();
+    const valor = parseFloat($('fixaValor').value);
+    const diaVencimento = parseInt($('fixaDia').value, 10);
+    const meio = $('fixaMeio').value;
+    const categoria = $('fixaCat').value;
+
+    if (!nome || !Number.isFinite(valor) || valor <= 0 || !Number.isInteger(diaVencimento) || diaVencimento < 1 || diaVencimento > 31) {
+        alert('preenche nome, valor e dia (1 a 31) da conta fixa ( ˶ˆ ᗜ ˆ˵ )');
+        return;
+    }
+
+    const conta = { nome, valor, diaVencimento, meio, categoria };
+    try {
+        if (globalUid) {
+            const chave = push(ref(db, `financas/${globalUid}/contasFixas`)).key;
+            await set(ref(db, `financas/${globalUid}/contasFixas/${chave}`), conta);
+        } else {
+            salvarContaFixaLocal(gerarIdLocal(), conta);
+            carregarContasFixas();
+        }
+        $('fixaForm').reset();
+        $('fixaForm').hidden = true;
+    } catch {
+        alert('ops (｡•́︿•̀｡) não consegui salvar a conta fixa');
+    }
+});
+
+$('listaFixas').addEventListener('click', async (e) => {
+    const btnPagar = e.target.closest('[data-acao="pagar-fixa"]');
+    if (btnPagar) {
+        const fixaId = btnPagar.dataset.fixaId;
+        const mes = btnPagar.dataset.mes || filtroMes.value || mesAtualReal();
+        const fixa = contasFixasAtuais.find((f) => f.id === fixaId);
+        if (!fixa) return;
+
+        const existente = gastosAtuais.find((g) => g.contaFixaId === fixaId);
+        try {
+            if (existente) {
+                const novoPago = !existente.pago;
+                if (globalUid) {
+                    await update(ref(db, `financas/${globalUid}/faturas/${mes}/${existente.id}`), { pago: novoPago });
+                } else {
+                    atualizarGastoLocal(mes, existente.id, { pago: novoPago });
+                    carregarDashboard(mes);
+                }
+            } else {
+                const [anoStr, mesStr] = mes.split('-');
+                const dia = Math.min(fixa.diaVencimento || 1, ultimoDiaDoMes(Number(anoStr), Number(mesStr)));
+                const dataFinal = `${anoStr}-${mesStr}-${pad2(dia)}T${horaLocal()}`;
+                const chave = globalUid
+                    ? push(ref(db, `financas/${globalUid}/faturas/${mes}`)).key
+                    : gerarIdLocal();
+                const registro = {
+                    valor: Number(fixa.valor) || 0,
+                    local: fixa.nome,
+                    categoria: fixa.categoria || 'contas',
+                    data: dataFinal,
+                    tipo: 'saida',
+                    meio: fixa.meio || 'boleto',
+                    pago: true,
+                    parcelado: false,
+                    parcelaAtual: 1,
+                    parcelaTotal: 1,
+                    contaFixaId: fixa.id
+                };
+                if (globalUid) {
+                    await set(ref(db, `financas/${globalUid}/faturas/${mes}/${chave}`), registro);
+                } else {
+                    adicionarGastosLocal({ [`${mes}/${chave}`]: registro });
+                    carregarDashboard(mes);
+                }
+            }
+        } catch {
+            alert('ops (｡•́︿•̀｡) não consegui atualizar o pagamento');
+        }
+        return;
+    }
+
+    const btnApagar = e.target.closest('[data-acao="apagar-fixa"]');
+    if (btnApagar) {
+        const fixaId = btnApagar.dataset.fixaId;
+        const fixa = contasFixasAtuais.find((f) => f.id === fixaId);
+        if (!fixa || !confirm(`remover "${fixa.nome}" das contas fixas mensais? (os meses já lançados continuam no histórico)`)) return;
+        try {
+            if (globalUid) {
+                await remove(ref(db, `financas/${globalUid}/contasFixas/${fixaId}`));
+            } else {
+                removerContaFixaLocal(fixaId);
+                carregarContasFixas();
+            }
+        } catch {
+            alert('ops (｡•́︿•̀｡) não consegui remover a conta fixa');
+        }
+    }
+});
+
+// ---------- Registrar lançamento (saída / entrada) ----------
+function atualizarCamposMeio() {
+    const ehSaida = tipoLancamento === 'saida';
+    const meio = $('meioPagamento').value;
+    $('grupoMeio').hidden = !ehSaida;
+    $('containerAtalhos').hidden = !ehSaida;
+    $('grupoParcelas').hidden = !(ehSaida && meio === 'credito');
+    $('grupoStatusPago').hidden = !(ehSaida && meio !== 'credito');
+    if (ehSaida && meio !== 'credito') {
+        $('isPago').checked = meio === 'pix';
+    }
+    if (!ehSaida || meio !== 'credito') {
+        $('isParcelado').checked = false;
+        $('parcelasDiv').classList.remove('visible');
+    }
+}
+
+function definirTipoLancamento(tipo) {
+    tipoLancamento = tipo === 'entrada' ? 'entrada' : 'saida';
+    const ehEntrada = tipoLancamento === 'entrada';
+
+    $('btnTipoSaida').classList.toggle('active', !ehEntrada);
+    $('btnTipoSaida').setAttribute('aria-selected', String(!ehEntrada));
+    $('btnTipoEntrada').classList.toggle('active', ehEntrada);
+    $('btnTipoEntrada').setAttribute('aria-selected', String(ehEntrada));
+
+    $('labelLocal').textContent = ehEntrada ? 'origem / descrição' : 'local / descrição';
+    $('local').placeholder = ehEntrada ? 'ex: salário, pix, freela' : 'ex: mercado';
+    $('btnRegistrar').textContent = ehEntrada ? 'registrar entrada ⋆｡˚' : 'registrar saída ⋆｡˚';
+
+    const selectCat = $('categoria');
+    const lista = ehEntrada ? CATEGORIAS_ENTRADA : CATEGORIAS_SAIDA;
+    selectCat.replaceChildren();
+    for (const item of lista) {
+        const opt = document.createElement('option');
+        opt.value = item.value;
+        opt.textContent = item.label;
+        selectCat.appendChild(opt);
+    }
+
+    atualizarCamposMeio();
+}
+
+$('btnTipoSaida').addEventListener('click', () => definirTipoLancamento('saida'));
+$('btnTipoEntrada').addEventListener('click', () => definirTipoLancamento('entrada'));
+$('meioPagamento').addEventListener('change', atualizarCamposMeio);
+definirTipoLancamento('saida');
+
 $('isParcelado').addEventListener('change', (e) => {
     $('parcelasDiv').classList.toggle('visible', e.target.checked);
 });
 
 financeForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const btnSubmit = financeForm.querySelector('button[type="submit"]');
+    const btnSubmit = $('btnRegistrar');
 
     const valor = parseFloat($('valor').value);
     const local = $('local').value.trim();
     const dataSelecionada = $('dataGasto').value;
-    const isParcelado = $('isParcelado').checked;
+    const ehEntrada = tipoLancamento === 'entrada';
+    const meio = ehEntrada ? 'pix' : $('meioPagamento').value;
+    const isParcelado = !ehEntrada && meio === 'credito' && $('isParcelado').checked;
     const pAtual = isParcelado ? parseInt($('parcelaAtual').value, 10) : 1;
     const pTotal = isParcelado ? parseInt($('parcelaTotal').value, 10) : 1;
+    const pago = ehEntrada ? true : (meio === 'credito' ? true : $('isPago').checked);
 
-    if (!Number.isFinite(valor) || valor === 0 || !local || !dataSelecionada) {
+    if (!Number.isFinite(valor) || valor <= 0 || !local || !dataSelecionada) {
         alert("preenche valor, descrição e data, por favor ( ˶ˆ ᗜ ˆ˵ )");
         return;
     }
@@ -733,7 +1130,7 @@ financeForm.addEventListener('submit', async (e) => {
     }
 
     btnSubmit.disabled = true;
-    btnSubmit.innerText = "calculando parcelas ⋆˚";
+    btnSubmit.innerText = isParcelado ? "calculando parcelas ⋆˚" : "salvando ⋆˚";
 
     const hora = horaLocal();
     const totalIteracoes = isParcelado ? (pTotal - pAtual + 1) : 1;
@@ -746,23 +1143,26 @@ financeForm.addEventListener('submit', async (e) => {
 
         for (let i = 0; i < totalIteracoes; i++) {
             const dataFinal = `${somarMeses(dataSelecionada, i)}T${hora}`;
-            const mesFatura = mesDaFatura(dataFinal, userConfig.diaFechamento);
-            if (i === 0) primeiroMes = mesFatura;
+            const mesDestino = mesDoLancamento(dataFinal, tipoLancamento, meio);
+            if (i === 0) primeiroMes = mesDestino;
 
             const chave = globalUid
-                ? push(ref(db, `financas/${globalUid}/faturas/${mesFatura}`)).key
+                ? push(ref(db, `financas/${globalUid}/faturas/${mesDestino}`)).key
                 : gerarIdLocal();
             const registro = {
                 valor,
                 local,
                 categoria: $('categoria').value,
                 data: dataFinal,
+                tipo: tipoLancamento,
+                meio,
+                pago,
                 parcelado: isParcelado,
                 parcelaAtual: pAtual + i,
                 parcelaTotal: pTotal
             };
             if (grupoParcela) registro.grupoParcela = grupoParcela;
-            updates[`${mesFatura}/${chave}`] = registro;
+            updates[`${mesDestino}/${chave}`] = registro;
         }
 
         if (globalUid) {
@@ -771,11 +1171,13 @@ financeForm.addEventListener('submit', async (e) => {
             adicionarGastosLocal(updates);
         }
 
+        const meioAnterior = $('meioPagamento').value;
         financeForm.reset();
         inputDataGasto.value = hojeLocal();
-        $('parcelasDiv').classList.remove('visible');
+        $('meioPagamento').value = meioAnterior;
+        definirTipoLancamento(tipoLancamento);
 
-        // Se o gasto caiu em outro ciclo, mostra esse ciclo para a pessoa ver o que registrou
+        // Se o lançamento caiu em outro mês/ciclo, mostra esse mês para a pessoa ver o que registrou
         if (primeiroMes && primeiroMes !== filtroMes.value) {
             filtroMes.value = primeiroMes;
             carregarDashboard(primeiroMes);
@@ -790,7 +1192,7 @@ financeForm.addEventListener('submit', async (e) => {
         alert("ops (｡•́︿•̀｡) não consegui salvar. confere a conexão e as regras do firebase?");
     } finally {
         btnSubmit.disabled = false;
-        btnSubmit.innerText = "registrar ⋆｡˚";
+        btnSubmit.innerText = tipoLancamento === 'entrada' ? "registrar entrada ⋆｡˚" : "registrar saída ⋆｡˚";
     }
 });
 
@@ -830,6 +1232,26 @@ async function encontrarParcelasRelacionadas(gastoAlvo, mesAlvo, idAlvo) {
 }
 
 corpoTabela.addEventListener('click', async (e) => {
+    const btnPago = e.target.closest('[data-acao="toggle-pago"]');
+    if (btnPago) {
+        const mesAlvo = btnPago.dataset.mes;
+        const idAlvo = btnPago.dataset.id;
+        const item = gastosAtuais.find((g) => g.id === idAlvo);
+        if (!item) return;
+        const novoPago = !item.pago;
+        try {
+            if (globalUid) {
+                await update(ref(db, `financas/${globalUid}/faturas/${mesAlvo}/${idAlvo}`), { pago: novoPago });
+            } else {
+                atualizarGastoLocal(mesAlvo, idAlvo, { pago: novoPago });
+                carregarDashboard(filtroMes.value || mesAtualReal());
+            }
+        } catch {
+            alert("ops (｡•́︿•̀｡) não consegui atualizar o status");
+        }
+        return;
+    }
+
     const btn = e.target.closest('.btn-delete');
     if (!btn) return;
 

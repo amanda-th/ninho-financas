@@ -4,6 +4,7 @@
 
 const KEY_CONFIG = 'financas_local_config_v1';
 const KEY_FATURAS = 'financas_local_faturas_v1';
+const KEY_FIXAS = 'financas_local_fixas_v1';
 
 function lerJSON(chave, fallback) {
     try {
@@ -57,6 +58,14 @@ export function adicionarGastosLocal(updates) {
     return salvarJSON(KEY_FATURAS, faturas);
 }
 
+export function atualizarGastoLocal(mes, id, campos) {
+    const faturas = lerFaturasLocal();
+    if (faturas[mes] && faturas[mes][id]) {
+        faturas[mes][id] = { ...faturas[mes][id], ...campos };
+        salvarJSON(KEY_FATURAS, faturas);
+    }
+}
+
 export function removerGastoLocal(mes, id) {
     removerGastosLocal([{ mes, id }]);
 }
@@ -82,6 +91,26 @@ export function removerMesLocal(mes) {
     }
 }
 
+// ---------- Contas fixas mensais ----------
+export function lerContasFixasLocal() {
+    const dados = lerJSON(KEY_FIXAS, {});
+    return dados && typeof dados === 'object' ? dados : {};
+}
+
+export function salvarContaFixaLocal(id, conta) {
+    const fixas = lerContasFixasLocal();
+    fixas[id] = conta;
+    return salvarJSON(KEY_FIXAS, fixas);
+}
+
+export function removerContaFixaLocal(id) {
+    const fixas = lerContasFixasLocal();
+    if (fixas[id]) {
+        delete fixas[id];
+        salvarJSON(KEY_FIXAS, fixas);
+    }
+}
+
 export function contarGastosLocais() {
     const faturas = lerFaturasLocal();
     let total = 0;
@@ -92,13 +121,18 @@ export function contarGastosLocais() {
 }
 
 export function temDadosLocais() {
-    return Boolean(lerConfigLocal()) || contarGastosLocais() > 0;
+    return (
+        Boolean(lerConfigLocal()) ||
+        contarGastosLocais() > 0 ||
+        Object.keys(lerContasFixasLocal()).length > 0
+    );
 }
 
 export function limparDadosLocais() {
     try {
         localStorage.removeItem(KEY_CONFIG);
         localStorage.removeItem(KEY_FATURAS);
+        localStorage.removeItem(KEY_FIXAS);
     } catch {
         // ignora erros de storage indisponível
     }
