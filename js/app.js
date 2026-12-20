@@ -25,6 +25,9 @@ import {
     lerContasFixasLocal,
     salvarContaFixaLocal,
     removerContaFixaLocal,
+    lerCofrinhosLocal,
+    salvarCofrinhoLocal,
+    removerCofrinhoLocal,
     contarGastosLocais,
     temDadosLocais,
     limparDadosLocais
@@ -39,6 +42,9 @@ const inputDataGasto = $('dataGasto');
 const chartContainer = $('chartContainer');
 const configModal = $('configModal');
 const authModal = $('authModal');
+const editModal = $('editModal');
+const retroModal = $('retroModal');
+const cofrinhoModal = $('cofrinhoModal');
 
 // ---------- Estado ----------
 const PADRAO = {
@@ -59,11 +65,21 @@ let acabouDeLogar = false;
 let usuarioEscolheuMes = false;
 let tipoLancamento = 'saida'; // 'saida' | 'entrada'
 let filtroAtivo = 'todos'; // 'todos' | 'entrada' | 'credito' | 'pix' | 'boleto' | 'pendentes'
+let termoBusca = '';
+let editando = null; // { mes, id, original }
+let editandoCofrinhoId = null;
+let tipoEdicao = 'saida';
 let unsubFatura = null;
 let unsubConfig = null;
 let unsubFixas = null;
+let unsubCofrinhos = null;
 let gastosAtuais = [];
 let contasFixasAtuais = [];
+let cofrinhosAtuais = [];
+let comparativoMesAnterior = null; // { mes, totalSaidas }
+let radarReqId = 0;
+let comparativoReqId = 0;
+let textoRetroAtual = '';
 
 const CATEGORIAS_SAIDA = [
     { value: 'mercado', label: 'mercado' },
@@ -207,7 +223,13 @@ configModal.addEventListener('click', (e) => {
 
 // Botão "Voltar" do celular fecha o modal aberto em vez de sair do app
 window.addEventListener('popstate', () => {
-    if (authModal.classList.contains('active')) {
+    if (cofrinhoModal.classList.contains('active')) {
+        fecharModalCofrinho(true);
+    } else if (retroModal.classList.contains('active')) {
+        fecharModalRetro(true);
+    } else if (editModal.classList.contains('active')) {
+        fecharModalEdit(true);
+    } else if (authModal.classList.contains('active')) {
         fecharModalAuth(true);
     } else if (configModal.classList.contains('active') && $('btnCloseModal').style.display !== 'none') {
         fecharModalConfig(true);
@@ -215,7 +237,13 @@ window.addEventListener('popstate', () => {
 });
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-        if (authModal.classList.contains('active')) {
+        if (cofrinhoModal.classList.contains('active')) {
+            fecharModalCofrinho();
+        } else if (retroModal.classList.contains('active')) {
+            fecharModalRetro();
+        } else if (editModal.classList.contains('active')) {
+            fecharModalEdit();
+        } else if (authModal.classList.contains('active')) {
             fecharModalAuth();
         } else if (configModal.classList.contains('active') && $('btnCloseModal').style.display !== 'none') {
             fecharModalConfig();
@@ -386,7 +414,148 @@ function gerarAnaliseInteligente(dadosCategorias, totalSaidas, totalCredito, tot
     } else {
         dica += `<br><br><i class="ph-fill ph-magnifying-glass"></i> o maior ralo financeiro deste mês foi <span class="destaque">${NOMES_CAT[maiorCategoria] || maiorCategoria}</span> (${brl.format(maiorValor)}).`;
     }
+    dica += `<span id="blocoComparativo"></span>`;
     aiBox.innerHTML = dica;
+    aplicarTextoComparativo(totalSaidas, mesDesejado);
+}
+
+const MESES_CURTOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+function formatarMesCurto(mesIso) {
+    const [ano, mes] = String(mesIso || '').split('-').map(Number);
+    if (!ano || !mes) return mesIso;
+    return `${MESES_CURTOS[mes - 1]}/${String(ano).slice(-2)}`;
+}
+
+function aplicarTextoComparativo(totalSaidasAtual, mesDesejado) {
+    const el = $('blocoComparativo');
+    if (!el) return;
+    if (!comparativoMesAnterior || comparativoMesAnterior.mes !== somarMesIso(mesDesejado, -1)) {
+        el.innerHTML = '';
+        return;
+    }
+    const totalAnt = comparativoMesAnterior.totalSaidas;
+    if (!(totalAnt > 0) || !(totalSaidasAtual > 0)) {
+        el.innerHTML = '';
+        return;
+    }
+    const diff = totalSaidasAtual - totalAnt;
+    const pct = Math.round((Math.abs(diff) / totalAnt) * 100);
+    if (diff < 0) {
+        el.innerHTML = `<br><br><i class="ph-fill ph-trend-down"></i> você gastou <span class="destaque">${pct}% a menos</span> que no mês passado (-${brl.format(Math.abs(diff))}) (˶ᵔ ᵕ ᵔ˶)`;
+    } else if (diff > 0) {
+        el.innerHTML = `<br><br><i class="ph-fill ph-trend-up" style="color: var(--danger);"></i> gastos <span class="destaque">${pct}% acima</span> do mês passado (+${brl.format(diff)})`;
+    } else {
+        el.innerHTML = `<br><br><i class="ph-fill ph-equals"></i> gastos exatamente iguais ao mês passado`;
+    }
+}
+
+async function carregarComparativoMesAnterior(mesDesejado, totalSaidasAtual) {
+    const reqId = ++comparativoReqId;
+    const mesAnt = somarMesIso(mesDesejado, -1);
+    let dadosAnt = null;
+    try {
+        if (globalUid) {
+            dadosAnt = (await get(ref(db, `financas/${globalUid}/faturas/${mesAnt}`))).val();
+        } else {
+            dadosAnt = lerFaturaMesLocal(mesAnt);
+        }
+    } catch {
+        return;
+    }
+    if (reqId !== comparativoReqId) return;
+
+    let totalSaidasAnt = 0;
+    if (dadosAnt && typeof dadosAnt === 'object') {
+        for (const item of Object.values(dadosAnt)) {
+            if (!item || typeof item !== 'object') continue;
+            if (item.tipo !== 'entrada') totalSaidasAnt += Number(item.valor) || 0;
+        }
+    }
+    comparativoMesAnterior = { mes: mesAnt, totalSaidas: totalSaidasAnt };
+    aplicarTextoComparativo(totalSaidasAtual, mesDesejado);
+}
+
+// ---------- Radar de parcelas futuras ----------
+async function atualizarRadarParcelas() {
+    const reqId = ++radarReqId;
+    const container = $('radarContainer');
+    const lista = $('listaRadar');
+    const totalEl = $('radarTotal');
+    if (!container || !lista || !totalEl) return;
+
+    const mesBase = mesAtualReal();
+    const mesesFuturos = [1, 2, 3, 4, 5, 6].map((i) => somarMesIso(mesBase, i));
+
+    let resultados = [];
+    try {
+        if (globalUid) {
+            resultados = await Promise.all(
+                mesesFuturos.map((m) =>
+                    get(ref(db, `financas/${globalUid}/faturas/${m}`)).then((snap) => ({ mes: m, dados: snap.val() }))
+                )
+            );
+        } else {
+            resultados = mesesFuturos.map((m) => ({ mes: m, dados: lerFaturaMesLocal(m) }));
+        }
+    } catch {
+        return;
+    }
+    if (reqId !== radarReqId) return;
+
+    const resumoMeses = [];
+    let totalGeral = 0;
+    for (const { mes, dados } of resultados) {
+        if (!dados || typeof dados !== 'object') continue;
+        let soma = 0;
+        let qtd = 0;
+        for (const item of Object.values(dados)) {
+            if (item && item.parcelado) {
+                soma += Number(item.valor) || 0;
+                qtd++;
+            }
+        }
+        if (qtd > 0) {
+            totalGeral += soma;
+            resumoMeses.push({ mes, soma, qtd });
+        }
+    }
+
+    if (!resumoMeses.length) {
+        container.hidden = true;
+        lista.replaceChildren();
+        return;
+    }
+
+    totalEl.textContent = `total futuro: ${brl.format(totalGeral)}`;
+    lista.replaceChildren();
+    for (const item of resumoMeses) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'radar-chip';
+        btn.dataset.mes = item.mes;
+
+        const spanMes = document.createElement('span');
+        spanMes.className = 'radar-chip-mes';
+        spanMes.textContent = formatarMesCurto(item.mes);
+
+        const spanVal = document.createElement('span');
+        spanVal.className = 'radar-chip-valor';
+        spanVal.textContent = brl.format(item.soma);
+
+        const spanQtd = document.createElement('span');
+        spanQtd.className = 'radar-chip-qtd';
+        spanQtd.textContent = `${item.qtd} ${item.qtd === 1 ? 'parcela' : 'parcelas'}`;
+
+        btn.append(spanMes, spanVal, spanQtd);
+        btn.addEventListener('click', () => {
+            usuarioEscolheuMes = true;
+            filtroMes.value = item.mes;
+            atualizarBotaoHoje(item.mes);
+            carregarDashboard(item.mes);
+        });
+        lista.appendChild(btn);
+    }
+    container.hidden = false;
 }
 
 // ---------- Lista de lançamentos e filtros ----------
@@ -428,6 +597,18 @@ function criarLinhaGasto(gasto, mes) {
         valorEl.textContent = brl.format(valorNum);
     }
 
+    const btnEdit = document.createElement('button');
+    btnEdit.className = 'btn-edit';
+    btnEdit.type = 'button';
+    btnEdit.dataset.acao = 'editar';
+    btnEdit.dataset.id = gasto.id;
+    btnEdit.dataset.mes = mes;
+    btnEdit.setAttribute('aria-label', `editar lançamento: ${gasto.local ?? ''}`);
+    btnEdit.title = 'editar';
+    const iconeEdit = document.createElement('i');
+    iconeEdit.className = 'ph ph-pencil-simple';
+    btnEdit.appendChild(iconeEdit);
+
     const btn = document.createElement('button');
     btn.className = 'btn-delete';
     btn.type = 'button';
@@ -438,7 +619,7 @@ function criarLinhaGasto(gasto, mes) {
     icone.className = 'ph ph-trash';
     btn.appendChild(icone);
 
-    valorWrap.append(valorEl, btn);
+    valorWrap.append(valorEl, btnEdit, btn);
     topo.append(tituloWrap, valorWrap);
 
     // Linha inferior: data · categoria · forma de pagamento · status pago/pendente
@@ -487,16 +668,78 @@ function criarLinhaGasto(gasto, mes) {
     return card;
 }
 
+function normalizarTexto(txt) {
+    return String(txt ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function somarMesIso(mesIso, delta) {
+    const [ano, mes] = String(mesIso || mesAtualReal()).split('-').map(Number);
+    const total = ano * 12 + (mes - 1) + delta;
+    const novoAno = Math.floor(total / 12);
+    const novoMes = (total % 12) + 1;
+    return `${novoAno}-${pad2(novoMes)}`;
+}
+
+function atualizarBotaoHoje(mesAtualSelecionado) {
+    const btnHoje = $('btnMesHoje');
+    if (btnHoje) {
+        btnHoje.hidden = mesAtualSelecionado === mesAtualReal();
+    }
+}
+
 function passaNoFiltro(gasto) {
-    if (filtroAtivo === 'todos') return true;
-    if (filtroAtivo === 'entrada') return gasto.tipo === 'entrada';
-    if (filtroAtivo === 'pendentes') return gasto.tipo === 'saida' && !gasto.pago;
-    return gasto.tipo === 'saida' && gasto.meio === filtroAtivo;
+    if (filtroAtivo === 'entrada' && gasto.tipo !== 'entrada') return false;
+    if (filtroAtivo === 'pendentes' && !(gasto.tipo === 'saida' && !gasto.pago)) return false;
+    if ((filtroAtivo === 'credito' || filtroAtivo === 'pix' || filtroAtivo === 'boleto') && !(gasto.tipo === 'saida' && gasto.meio === filtroAtivo)) {
+        return false;
+    }
+
+    if (termoBusca) {
+        const alvo = normalizarTexto([
+            gasto.local,
+            NOMES_CAT[gasto.categoria] || gasto.categoria,
+            gasto.tipo === 'entrada' ? 'entrada' : (NOMES_MEIO[gasto.meio] || gasto.meio)
+        ].join(' '));
+        if (!alvo.includes(termoBusca)) return false;
+    }
+
+    return true;
 }
 
 function renderizarTabela(mesDesejado) {
     corpoTabela.replaceChildren();
     const filtrados = gastosAtuais.filter(passaNoFiltro);
+
+    const resumoEl = $('resumoBusca');
+    const temFiltroAtivo = Boolean(termoBusca) || filtroAtivo !== 'todos';
+    if (temFiltroAtivo) {
+        let somaEntradas = 0;
+        let somaSaidas = 0;
+        for (const item of filtrados) {
+            const val = Number(item.valor) || 0;
+            if (item.tipo === 'entrada') somaEntradas += val;
+            else somaSaidas += val;
+        }
+        const qtd = filtrados.length;
+        const spanQtd = document.createElement('span');
+        spanQtd.textContent = `${qtd} ${qtd === 1 ? 'lançamento encontrado' : 'lançamentos encontrados'}`;
+
+        const spanTotal = document.createElement('strong');
+        if (somaEntradas > 0 && somaSaidas > 0) {
+            const liq = somaEntradas - somaSaidas;
+            spanTotal.textContent = `entradas: ${brl.format(somaEntradas)} · saídas: ${brl.format(somaSaidas)} · saldo: ${liq < 0 ? '-' : ''}${brl.format(Math.abs(liq))}`;
+        } else if (somaEntradas > 0) {
+            spanTotal.textContent = `total: + ${brl.format(somaEntradas)}`;
+        } else {
+            spanTotal.textContent = `total: ${brl.format(somaSaidas)}`;
+        }
+
+        resumoEl.replaceChildren(spanQtd, spanTotal);
+        resumoEl.hidden = false;
+    } else {
+        resumoEl.hidden = true;
+        resumoEl.replaceChildren();
+    }
 
     if (filtrados.length) {
         for (const gasto of filtrados) {
@@ -505,9 +748,9 @@ function renderizarTabela(mesDesejado) {
     } else {
         const p = document.createElement('p');
         p.className = 'lancamento-vazio';
-        p.textContent = filtroAtivo === 'todos'
+        p.textContent = !temFiltroAtivo
             ? 'nenhum lançamento por aqui ₍ᐢ•ﻌ•ᐢ₎ ⋆˚'
-            : 'nada nesse filtro neste mês ₍ᐢ•ﻌ•ᐢ₎';
+            : 'nada encontrado com essa busca ou filtro ₍ᐢ•ﻌ•ᐢ₎';
         corpoTabela.appendChild(p);
     }
 }
@@ -515,15 +758,22 @@ function renderizarTabela(mesDesejado) {
 // ---------- Contas fixas mensais ----------
 function renderizarContasFixas(mesDesejado) {
     const lista = $('listaFixas');
+    const alertaEl = $('alertaFixas');
     lista.replaceChildren();
 
     if (!contasFixasAtuais.length) {
+        if (alertaEl) { alertaEl.hidden = true; alertaEl.textContent = ''; }
         const p = document.createElement('p');
         p.className = 'fixa-vazia';
         p.textContent = 'cadastre contas que se repetem todo mês (internet, celular, assinaturas...) pra marcar como pago em 1 clique ♡';
         lista.appendChild(p);
         return;
     }
+
+    const ehMesAtual = mesDesejado === mesAtualReal();
+    const diaHoje = Number(hojeLocal().split('-')[2]);
+    let qtdAtrasadas = 0;
+    let qtdBreve = 0;
 
     const ordenadas = [...contasFixasAtuais].sort((a, b) => (a.diaVencimento || 1) - (b.diaVencimento || 1));
     for (const fixa of ordenadas) {
@@ -538,6 +788,30 @@ function renderizarContasFixas(mesDesejado) {
         const nome = document.createElement('span');
         nome.className = 'fixa-nome';
         nome.textContent = fixa.nome;
+
+        if (ehMesAtual && !jaPaga) {
+            const diff = (fixa.diaVencimento || 1) - diaHoje;
+            if (diff < 0) {
+                qtdAtrasadas++;
+                const badge = document.createElement('span');
+                badge.className = 'badge-vencimento atrasada';
+                badge.textContent = 'atrasada';
+                nome.appendChild(badge);
+            } else if (diff === 0) {
+                qtdBreve++;
+                const badge = document.createElement('span');
+                badge.className = 'badge-vencimento atrasada';
+                badge.textContent = 'vence hoje!';
+                nome.appendChild(badge);
+            } else if (diff >= 1 && diff <= 3) {
+                qtdBreve++;
+                const badge = document.createElement('span');
+                badge.className = 'badge-vencimento breve';
+                badge.textContent = `vence em ${diff}d`;
+                nome.appendChild(badge);
+            }
+        }
+
         const meta = document.createElement('span');
         meta.className = 'fixa-meta';
         meta.textContent = `dia ${pad2(fixa.diaVencimento || 1)} · ${NOMES_MEIO[fixa.meio] || 'boleto'} · ${brl.format(Number(fixa.valor) || 0)}`;
@@ -568,6 +842,190 @@ function renderizarContasFixas(mesDesejado) {
         acoes.append(btnPagar, btnApagar);
         item.append(info, acoes);
         lista.appendChild(item);
+    }
+
+    if (alertaEl) {
+        if (ehMesAtual && (qtdAtrasadas > 0 || qtdBreve > 0)) {
+            const partes = [];
+            if (qtdAtrasadas > 0) partes.push(`${qtdAtrasadas} ${qtdAtrasadas === 1 ? 'conta atrasada' : 'contas atrasadas'}`);
+            if (qtdBreve > 0) partes.push(`${qtdBreve} ${qtdBreve === 1 ? 'vencendo logo' : 'vencendo logo'}`);
+            alertaEl.replaceChildren();
+            const ic = document.createElement('i');
+            ic.className = 'ph-fill ph-warning-circle';
+            ic.setAttribute('aria-hidden', 'true');
+            alertaEl.append(ic, `atenção: ${partes.join(' e ')} neste mês`);
+            alertaEl.hidden = false;
+        } else {
+            alertaEl.hidden = true;
+            alertaEl.replaceChildren();
+        }
+    }
+}
+
+// ---------- Cofrinho / Metas de economia ----------
+function normalizarCofrinho(meta) {
+    const alvo = Math.max(Number(meta.alvo) || 1, 0.01);
+    const guardado = Math.max(Number(meta.guardado) || 0, 0);
+    const depositado = meta.depositado !== undefined && Number.isFinite(Number(meta.depositado))
+        ? Math.max(Number(meta.depositado), 0)
+        : guardado;
+    const taxaMensal = Number.isFinite(Number(meta.taxaMensal)) && Number(meta.taxaMensal) > 0
+        ? Number(meta.taxaMensal)
+        : 0;
+    const rendimento = Math.max(0, Math.round((guardado - depositado) * 100) / 100);
+    return { ...meta, alvo, guardado, depositado, taxaMensal, rendimento };
+}
+
+function formatarPct(val) {
+    if (val === 0) return '0%';
+    return val < 10 ? `${val.toFixed(2).replace('.', ',')}%` : `${val.toFixed(1).replace('.', ',')}%`;
+}
+
+function renderizarCofrinhos() {
+    const lista = $('listaCofrinhos');
+    if (!lista) return;
+    lista.replaceChildren();
+
+    if (!cofrinhosAtuais.length) {
+        const p = document.createElement('p');
+        p.className = 'fixa-vazia';
+        p.textContent = 'crie uma meta de economia (reserva, viagem, presente...) e vá guardando aos poucos ♡';
+        lista.appendChild(p);
+        return;
+    }
+
+    for (const metaRaw of cofrinhosAtuais) {
+        const meta = normalizarCofrinho(metaRaw);
+        const { alvo, guardado, depositado, taxaMensal, rendimento } = meta;
+        const pctTotal = Math.min((guardado / alvo) * 100, 100);
+        const pctDepositado = Math.min((depositado / alvo) * 100, 100);
+        const pctRendimento = Math.max(0, Math.min(pctTotal - pctDepositado, 100 - pctDepositado));
+        const pctDisplay = Math.min(Math.round((guardado / alvo) * 100), 100);
+        const completa = guardado >= alvo;
+        const falta = Math.max(alvo - guardado, 0);
+
+        const item = document.createElement('div');
+        item.className = `cofrinho-item${completa ? ' completa' : ''}`;
+
+        const topo = document.createElement('div');
+        topo.className = 'cofrinho-topo';
+        const nomeEl = document.createElement('span');
+        nomeEl.className = 'cofrinho-nome';
+        nomeEl.textContent = meta.nome;
+        const valEl = document.createElement('span');
+        valEl.className = 'cofrinho-valores';
+        valEl.textContent = `${brl.format(guardado)} / ${brl.format(alvo)}`;
+        topo.append(nomeEl, valEl);
+
+        const barBg = document.createElement('div');
+        barBg.className = 'cofrinho-barra-bg';
+        const barFill = document.createElement('div');
+        barFill.className = 'cofrinho-barra-fill';
+        barFill.style.width = `${pctDepositado}%`;
+        barBg.appendChild(barFill);
+        if (pctRendimento > 0) {
+            const barRend = document.createElement('div');
+            barRend.className = 'cofrinho-barra-rend';
+            barRend.style.width = `${pctRendimento}%`;
+            barRend.title = `rendimento acumulado: ${brl.format(rendimento)}`;
+            barBg.appendChild(barRend);
+        }
+
+        item.append(topo, barBg);
+
+        if (rendimento > 0 || taxaMensal > 0) {
+            const rendRow = document.createElement('div');
+            rendRow.className = 'cofrinho-rendimento-row';
+            const icRend = document.createElement('i');
+            icRend.className = 'ph-fill ph-trend-up';
+            icRend.setAttribute('aria-hidden', 'true');
+            const partes = [];
+            if (rendimento > 0) {
+                const pctCresc = depositado > 0 ? (rendimento / depositado) * 100 : 0;
+                partes.push(`rendeu +${brl.format(rendimento)}${depositado > 0 ? ` (+${formatarPct(pctCresc)})` : ''}`);
+            }
+            if (taxaMensal > 0) {
+                const estMes = Math.round(((guardado * taxaMensal) / 100) * 100) / 100;
+                partes.push(`~+${brl.format(estMes)}/mês (${String(taxaMensal).replace('.', ',')}%)`);
+            }
+            rendRow.append(icRend, partes.join(' · '));
+            item.appendChild(rendRow);
+        }
+
+        const rodape = document.createElement('div');
+        rodape.className = 'cofrinho-rodape';
+        const status = document.createElement('span');
+        status.className = 'cofrinho-status';
+        status.textContent = completa
+            ? 'meta concluída! (˶ᵔ ᵕ ᵔ˶)'
+            : `${pctDisplay}% · faltam ${brl.format(falta)}`;
+
+        const acoes = document.createElement('div');
+        acoes.className = 'cofrinho-acoes';
+
+        const btnGuardar = document.createElement('button');
+        btnGuardar.type = 'button';
+        btnGuardar.className = 'btn-status-pago pago';
+        btnGuardar.dataset.acao = 'guardar-cofrinho';
+        btnGuardar.dataset.id = meta.id;
+        btnGuardar.textContent = '+ guardar';
+
+        const btnRendeu = document.createElement('button');
+        btnRendeu.type = 'button';
+        btnRendeu.className = 'btn-status-pago';
+        btnRendeu.dataset.acao = 'rendimento-cofrinho';
+        btnRendeu.dataset.id = meta.id;
+        btnRendeu.title = 'anotar rendimento / juros';
+        btnRendeu.textContent = '+ rendeu';
+
+        const btnRetirar = document.createElement('button');
+        btnRetirar.type = 'button';
+        btnRetirar.className = 'btn-status-pago';
+        btnRetirar.dataset.acao = 'retirar-cofrinho';
+        btnRetirar.dataset.id = meta.id;
+        btnRetirar.title = 'retirar valor';
+        btnRetirar.textContent = '-';
+
+        const btnEditar = document.createElement('button');
+        btnEditar.type = 'button';
+        btnEditar.className = 'btn-edit';
+        btnEditar.dataset.acao = 'editar-cofrinho';
+        btnEditar.dataset.id = meta.id;
+        btnEditar.title = 'editar meta';
+        btnEditar.setAttribute('aria-label', `editar meta: ${meta.nome}`);
+        const icEdit = document.createElement('i');
+        icEdit.className = 'ph ph-pencil-simple';
+        btnEditar.appendChild(icEdit);
+
+        const btnApagar = document.createElement('button');
+        btnApagar.type = 'button';
+        btnApagar.className = 'btn-delete';
+        btnApagar.dataset.acao = 'apagar-cofrinho';
+        btnApagar.dataset.id = meta.id;
+        btnApagar.setAttribute('aria-label', `apagar meta: ${meta.nome}`);
+        const ic = document.createElement('i');
+        ic.className = 'ph ph-trash';
+        btnApagar.appendChild(ic);
+
+        acoes.append(btnGuardar, btnRendeu, btnRetirar, btnEditar, btnApagar);
+        rodape.append(status, acoes);
+        item.appendChild(rodape);
+        lista.appendChild(item);
+    }
+}
+
+function carregarCofrinhos() {
+    if (unsubCofrinhos) { unsubCofrinhos(); unsubCofrinhos = null; }
+    const processar = (dados) => {
+        cofrinhosAtuais = dados
+            ? Object.keys(dados).map((id) => ({ id, ...dados[id] }))
+            : [];
+        renderizarCofrinhos();
+    };
+    if (globalUid) {
+        unsubCofrinhos = onValue(ref(db, `financas/${globalUid}/cofrinhos`), (snap) => processar(snap.val()));
+    } else {
+        processar(lerCofrinhosLocal());
     }
 }
 
@@ -644,9 +1102,12 @@ function renderizarDashboard(dados, mesDesejado) {
     $('totalPix').textContent = brl.format(totalPix);
     $('totalBoleto').textContent = brl.format(totalBoleto);
 
+    atualizarBotaoHoje(mesDesejado);
     renderizarTabela(mesDesejado);
     renderizarContasFixas(mesDesejado);
     gerarAnaliseInteligente(dadosCategorias, totalSaidas, totalCredito, totalEntradas, mesDesejado, gastosAtuais);
+    carregarComparativoMesAnterior(mesDesejado, totalSaidas);
+    atualizarRadarParcelas();
 }
 
 function carregarDashboard(mesDesejado) {
@@ -820,8 +1281,10 @@ async function migrarDadosLocaisParaNuvem(uid) {
     const localConfig = lerConfigLocal();
     const localFaturas = lerFaturasLocal();
     const localFixas = lerContasFixasLocal();
+    const localCofrinhos = lerCofrinhosLocal();
     const qtdGastos = contarGastosLocais();
     const qtdFixas = Object.keys(localFixas).length;
+    const qtdCofrinhos = Object.keys(localCofrinhos).length;
 
     try {
         const snap = await get(ref(db, `financas/${uid}`));
@@ -832,13 +1295,14 @@ async function migrarDadosLocaisParaNuvem(uid) {
             };
             if (qtdGastos > 0) payload.faturas = localFaturas;
             if (qtdFixas > 0) payload.contasFixas = localFixas;
+            if (qtdCofrinhos > 0) payload.cofrinhos = localCofrinhos;
             await set(ref(db, `financas/${uid}`), payload);
             limparDadosLocais();
             return;
         }
 
-        // Conta já existente na nuvem: só pergunta se houver gastos ou contas fixas locais para mesclar
-        if ((qtdGastos > 0 || qtdFixas > 0) && acabouDeLogar) {
+        // Conta já existente na nuvem: só pergunta se houver gastos, contas fixas ou metas locais para mesclar
+        if ((qtdGastos > 0 || qtdFixas > 0 || qtdCofrinhos > 0) && acabouDeLogar) {
             const querJuntar = confirm(
                 `você tem lançamentos salvos neste dispositivo. quer enviar eles para a sua conta na nuvem? ☁`
             );
@@ -854,6 +1318,10 @@ async function migrarDadosLocaisParaNuvem(uid) {
                 for (const fixa of Object.values(localFixas)) {
                     const chave = push(ref(db, `financas/${uid}/contasFixas`)).key;
                     updates[`contasFixas/${chave}`] = fixa;
+                }
+                for (const meta of Object.values(localCofrinhos)) {
+                    const chave = push(ref(db, `financas/${uid}/cofrinhos`)).key;
+                    updates[`cofrinhos/${chave}`] = meta;
                 }
                 if (Object.keys(updates).length) {
                     await update(ref(db, `financas/${uid}`), updates);
@@ -878,6 +1346,7 @@ function iniciarModoLocal() {
     aplicarConfiguracoesNaTela();
     if (!usuarioEscolheuMes || !filtroMes.value) filtroMes.value = mesAtualReal();
     carregarContasFixas();
+    carregarCofrinhos();
     carregarDashboard(filtroMes.value);
 }
 
@@ -957,6 +1426,7 @@ onAuthStateChanged(auth, async (user) => {
     if (unsubConfig) { unsubConfig(); unsubConfig = null; }
     if (unsubFatura) { unsubFatura(); unsubFatura = null; }
     if (unsubFixas) { unsubFixas(); unsubFixas = null; }
+    if (unsubCofrinhos) { unsubCofrinhos(); unsubCofrinhos = null; }
 
     if (!user) {
         acabouDeLogar = false;
@@ -972,6 +1442,7 @@ onAuthStateChanged(auth, async (user) => {
     acabouDeLogar = false;
 
     carregarContasFixas();
+    carregarCofrinhos();
     unsubConfig = onValue(ref(db, `financas/${globalUid}/config`), (snap) => {
         const primeiraVez = !snap.exists();
         userConfig = primeiraVez ? { ...PADRAO } : { ...PADRAO, ...snap.val() };
@@ -988,7 +1459,200 @@ onAuthStateChanged(auth, async (user) => {
 filtroMes.addEventListener('change', (e) => {
     usuarioEscolheuMes = Boolean(e.target.value);
     if (!e.target.value) e.target.value = mesAtualReal();
+    atualizarBotaoHoje(e.target.value);
     carregarDashboard(e.target.value);
+});
+
+$('btnMesAnterior').addEventListener('click', () => {
+    const novoMes = somarMesIso(filtroMes.value || mesAtualReal(), -1);
+    usuarioEscolheuMes = novoMes !== mesAtualReal();
+    filtroMes.value = novoMes;
+    atualizarBotaoHoje(novoMes);
+    carregarDashboard(novoMes);
+});
+
+$('btnMesProximo').addEventListener('click', () => {
+    const novoMes = somarMesIso(filtroMes.value || mesAtualReal(), 1);
+    usuarioEscolheuMes = novoMes !== mesAtualReal();
+    filtroMes.value = novoMes;
+    atualizarBotaoHoje(novoMes);
+    carregarDashboard(novoMes);
+});
+
+$('btnMesHoje').addEventListener('click', () => {
+    const atual = mesAtualReal();
+    usuarioEscolheuMes = false;
+    filtroMes.value = atual;
+    atualizarBotaoHoje(atual);
+    carregarDashboard(atual);
+});
+
+// ---------- Busca rápida no histórico ----------
+$('inputBuscaHistorico').addEventListener('input', (e) => {
+    const bruto = e.target.value;
+    termoBusca = normalizarTexto(bruto.trim());
+    $('btnLimparBusca').hidden = !bruto;
+    renderizarTabela(filtroMes.value || mesAtualReal());
+});
+
+$('btnLimparBusca').addEventListener('click', () => {
+    $('inputBuscaHistorico').value = '';
+    termoBusca = '';
+    $('btnLimparBusca').hidden = true;
+    $('inputBuscaHistorico').focus();
+    renderizarTabela(filtroMes.value || mesAtualReal());
+});
+
+// ---------- Editar lançamento ----------
+function atualizarCamposEdicao() {
+    const ehSaida = tipoEdicao === 'saida';
+    const meio = $('editMeio').value;
+    $('editGrupoMeio').hidden = !ehSaida;
+    $('editGrupoPago').hidden = !(ehSaida && meio !== 'credito');
+}
+
+function definirTipoEdicao(tipo, categoriaPreferida = null) {
+    tipoEdicao = tipo === 'entrada' ? 'entrada' : 'saida';
+    const ehEntrada = tipoEdicao === 'entrada';
+
+    $('btnEditTipoSaida').classList.toggle('active', !ehEntrada);
+    $('btnEditTipoSaida').setAttribute('aria-selected', String(!ehEntrada));
+    $('btnEditTipoEntrada').classList.toggle('active', ehEntrada);
+    $('btnEditTipoEntrada').setAttribute('aria-selected', String(ehEntrada));
+
+    const selectCat = $('editCategoria');
+    const lista = ehEntrada ? CATEGORIAS_ENTRADA : CATEGORIAS_SAIDA;
+    const valorAtual = categoriaPreferida || selectCat.value;
+    selectCat.replaceChildren();
+    let existe = false;
+    for (const item of lista) {
+        const opt = document.createElement('option');
+        opt.value = item.value;
+        opt.textContent = item.label;
+        if (item.value === valorAtual) existe = true;
+        selectCat.appendChild(opt);
+    }
+    if (existe) selectCat.value = valorAtual;
+
+    atualizarCamposEdicao();
+}
+
+function abrirModalEdit(gasto, mes) {
+    editando = { mes, id: gasto.id, original: gasto };
+
+    $('editValor').value = Number(gasto.valor) || '';
+    $('editLocal').value = String(gasto.local ?? '');
+    $('editData').value = typeof gasto.data === 'string' ? gasto.data.split('T')[0] : hojeLocal();
+    $('editMeio').value = gasto.tipo === 'saida' ? (NOMES_MEIO[gasto.meio] ? gasto.meio : 'credito') : 'pix';
+    $('editPago').checked = gasto.pago !== false;
+    definirTipoEdicao(gasto.tipo, gasto.categoria);
+
+    const aviso = $('editModalSubtitle');
+    if (gasto.parcelado) {
+        aviso.hidden = false;
+        aviso.textContent = `parcela ${gasto.parcelaAtual}/${gasto.parcelaTotal}: a edição altera apenas esta parcela ♡`;
+    } else {
+        aviso.hidden = true;
+        aviso.textContent = '';
+    }
+
+    registrarModalNoHistorico('edit');
+    editModal.classList.add('active');
+}
+
+function fecharModalEdit(porPopstate = false) {
+    editModal.classList.remove('active');
+    editando = null;
+    if (!porPopstate) limparModalDoHistorico('edit');
+    else if (modalHistoricoAtivo === 'edit') modalHistoricoAtivo = null;
+}
+
+$('btnEditTipoSaida').addEventListener('click', () => definirTipoEdicao('saida'));
+$('btnEditTipoEntrada').addEventListener('click', () => definirTipoEdicao('entrada'));
+$('editMeio').addEventListener('change', atualizarCamposEdicao);
+$('btnCloseEditModal').addEventListener('click', () => fecharModalEdit());
+$('btnCloseEditModalX').addEventListener('click', () => fecharModalEdit());
+editModal.addEventListener('click', (e) => {
+    if (e.target === editModal) fecharModalEdit();
+});
+
+$('editForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!editando) return;
+
+    const btn = $('btnEditSubmit');
+    const valor = parseFloat($('editValor').value);
+    const local = $('editLocal').value.trim();
+    const dataSelecionada = $('editData').value;
+    const ehEntrada = tipoEdicao === 'entrada';
+    const meio = ehEntrada ? 'pix' : $('editMeio').value;
+    const categoria = $('editCategoria').value;
+    const pago = ehEntrada ? true : (meio === 'credito' ? true : $('editPago').checked);
+
+    if (!Number.isFinite(valor) || valor <= 0 || !local || !dataSelecionada) {
+        alert('preenche valor, descrição e data direitinho ( ˶ˆ ᗜ ˆ˵ )');
+        return;
+    }
+
+    const { mes: mesAntigo, id, original } = editando;
+    const horaOrig = typeof original.data === 'string' && original.data.includes('T')
+        ? original.data.split('T')[1]
+        : horaLocal();
+    const dataFinal = `${dataSelecionada}T${horaOrig}`;
+    const mesNovo = mesDoLancamento(dataFinal, tipoEdicao, meio);
+
+    const manterParcela = !ehEntrada && meio === 'credito' && Boolean(original.parcelado);
+    const atualizado = {
+        valor,
+        local,
+        categoria,
+        data: dataFinal,
+        tipo: tipoEdicao,
+        meio,
+        pago,
+        parcelado: manterParcela,
+        parcelaAtual: manterParcela ? (Number(original.parcelaAtual) || 1) : 1,
+        parcelaTotal: manterParcela ? (Number(original.parcelaTotal) || 1) : 1
+    };
+    if (manterParcela && original.grupoParcela) atualizado.grupoParcela = original.grupoParcela;
+    if (!ehEntrada && original.contaFixaId) atualizado.contaFixaId = original.contaFixaId;
+
+    btn.disabled = true;
+    btn.textContent = 'salvando ⋆˚';
+    try {
+        if (globalUid) {
+            if (mesNovo === mesAntigo) {
+                await set(ref(db, `financas/${globalUid}/faturas/${mesAntigo}/${id}`), atualizado);
+            } else {
+                await update(ref(db, `financas/${globalUid}/faturas`), {
+                    [`${mesAntigo}/${id}`]: null,
+                    [`${mesNovo}/${id}`]: atualizado
+                });
+            }
+        } else {
+            if (mesNovo === mesAntigo) {
+                atualizarGastoLocal(mesAntigo, id, atualizado);
+            } else {
+                removerGastoLocal(mesAntigo, id);
+                adicionarGastosLocal({ [`${mesNovo}/${id}`]: atualizado });
+            }
+        }
+
+        fecharModalEdit();
+        if (mesNovo !== filtroMes.value) {
+            usuarioEscolheuMes = mesNovo !== mesAtualReal();
+            filtroMes.value = mesNovo;
+            atualizarBotaoHoje(mesNovo);
+            carregarDashboard(mesNovo);
+        } else if (!globalUid) {
+            carregarDashboard(mesNovo);
+        }
+    } catch {
+        alert('ops (｡•́︿•̀｡) não consegui salvar as alterações. confere a conexão?');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'salvar alterações ♡';
+    }
 });
 
 // ---------- Filtros do histórico ----------
@@ -1005,6 +1669,210 @@ $('filtroTipoGroup').addEventListener('click', (e) => {
 });
 
 // ---------- Contas fixas (criar / pagar / excluir) ----------
+$('btnToggleCofrinhoForm').addEventListener('click', () => {
+    const form = $('cofrinhoForm');
+    form.hidden = !form.hidden;
+    if (!form.hidden) $('cofrinhoNome').focus();
+});
+
+$('cofrinhoForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nome = $('cofrinhoNome').value.trim();
+    const alvo = parseFloat($('cofrinhoAlvo').value);
+    const inicialRaw = parseFloat($('cofrinhoInicial').value);
+    const taxaRaw = parseFloat($('cofrinhoTaxa').value);
+    const guardado = Number.isFinite(inicialRaw) && inicialRaw >= 0 ? inicialRaw : 0;
+    const taxaMensal = Number.isFinite(taxaRaw) && taxaRaw > 0 ? taxaRaw : 0;
+
+    if (!nome || !Number.isFinite(alvo) || alvo <= 0) {
+        alert('preenche o nome e um valor de meta maior que zero ( ˶ˆ ᗜ ˆ˵ )');
+        return;
+    }
+
+    const meta = { nome, alvo, guardado, depositado: guardado, taxaMensal };
+    try {
+        if (globalUid) {
+            const chave = push(ref(db, `financas/${globalUid}/cofrinhos`)).key;
+            await set(ref(db, `financas/${globalUid}/cofrinhos/${chave}`), meta);
+        } else {
+            salvarCofrinhoLocal(gerarIdLocal(), meta);
+            carregarCofrinhos();
+        }
+        $('cofrinhoForm').reset();
+        $('cofrinhoForm').hidden = true;
+    } catch {
+        alert('ops (｡•́︿•̀｡) não consegui criar a meta');
+    }
+});
+
+function atualizarPreviewCofrinho() {
+    const el = $('editCofrinhoPreview');
+    if (!el) return;
+    const guardado = Math.max(parseFloat($('editCofrinhoGuardado').value) || 0, 0);
+    const depositado = Math.max(parseFloat($('editCofrinhoDepositado').value) || 0, 0);
+    const taxa = Math.max(parseFloat($('editCofrinhoTaxa').value) || 0, 0);
+    const rend = Math.max(0, Math.round((guardado - depositado) * 100) / 100);
+    const pct = depositado > 0 ? (rend / depositado) * 100 : 0;
+
+    const partes = [];
+    if (rend > 0) {
+        partes.push(`rendimento acumulado: +${brl.format(rend)}${depositado > 0 ? ` (+${formatarPct(pct)})` : ''}`);
+    } else {
+        partes.push('sem rendimento registrado ainda');
+    }
+    if (taxa > 0) {
+        const est = Math.round(((guardado * taxa) / 100) * 100) / 100;
+        partes.push(`previsão: ~+${brl.format(est)}/mês`);
+    }
+    el.textContent = partes.join(' · ');
+}
+
+function abrirModalCofrinho(metaRaw) {
+    const meta = normalizarCofrinho(metaRaw);
+    editandoCofrinhoId = meta.id;
+    $('editCofrinhoNome').value = meta.nome;
+    $('editCofrinhoAlvo').value = meta.alvo;
+    $('editCofrinhoGuardado').value = meta.guardado;
+    $('editCofrinhoDepositado').value = meta.depositado;
+    $('editCofrinhoTaxa').value = meta.taxaMensal > 0 ? meta.taxaMensal : '';
+    atualizarPreviewCofrinho();
+    registrarModalNoHistorico('cofrinho');
+    cofrinhoModal.classList.add('active');
+}
+
+function fecharModalCofrinho(porPopstate = false) {
+    cofrinhoModal.classList.remove('active');
+    editandoCofrinhoId = null;
+    if (!porPopstate) limparModalDoHistorico('cofrinho');
+    else if (modalHistoricoAtivo === 'cofrinho') modalHistoricoAtivo = null;
+}
+
+['editCofrinhoGuardado', 'editCofrinhoDepositado', 'editCofrinhoTaxa'].forEach((id) => {
+    $(id).addEventListener('input', atualizarPreviewCofrinho);
+});
+$('btnCloseCofrinhoModal').addEventListener('click', () => fecharModalCofrinho());
+$('btnCloseCofrinhoModalX').addEventListener('click', () => fecharModalCofrinho());
+cofrinhoModal.addEventListener('click', (e) => {
+    if (e.target === cofrinhoModal) fecharModalCofrinho();
+});
+
+$('editCofrinhoForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!editandoCofrinhoId) return;
+
+    const nome = $('editCofrinhoNome').value.trim();
+    const alvo = parseFloat($('editCofrinhoAlvo').value);
+    const guardadoRaw = parseFloat($('editCofrinhoGuardado').value);
+    const depositadoRaw = parseFloat($('editCofrinhoDepositado').value);
+    const taxaRaw = parseFloat($('editCofrinhoTaxa').value);
+
+    const guardado = Number.isFinite(guardadoRaw) && guardadoRaw >= 0 ? Math.round(guardadoRaw * 100) / 100 : NaN;
+    const depositado = Number.isFinite(depositadoRaw) && depositadoRaw >= 0 ? Math.round(depositadoRaw * 100) / 100 : NaN;
+    const taxaMensal = Number.isFinite(taxaRaw) && taxaRaw > 0 ? taxaRaw : 0;
+
+    if (!nome || !Number.isFinite(alvo) || alvo <= 0 || Number.isNaN(guardado) || Number.isNaN(depositado)) {
+        alert('confere os valores da meta direitinho ( ˶ˆ ᗜ ˆ˵ )');
+        return;
+    }
+
+    const atualizado = { nome, alvo, guardado, depositado, taxaMensal };
+    const btn = $('btnEditCofrinhoSubmit');
+    btn.disabled = true;
+    try {
+        if (globalUid) {
+            await set(ref(db, `financas/${globalUid}/cofrinhos/${editandoCofrinhoId}`), atualizado);
+        } else {
+            salvarCofrinhoLocal(editandoCofrinhoId, atualizado);
+            carregarCofrinhos();
+        }
+        fecharModalCofrinho();
+    } catch {
+        alert('ops (｡•́︿•̀｡) não consegui salvar as alterações da meta');
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+$('listaCofrinhos').addEventListener('click', async (e) => {
+    const btnEditar = e.target.closest('[data-acao="editar-cofrinho"]');
+    if (btnEditar) {
+        const meta = cofrinhosAtuais.find((m) => m.id === btnEditar.dataset.id);
+        if (meta) abrirModalCofrinho(meta);
+        return;
+    }
+
+    const btnGuardar = e.target.closest('[data-acao="guardar-cofrinho"]');
+    const btnRendeu = e.target.closest('[data-acao="rendimento-cofrinho"]');
+    const btnRetirar = e.target.closest('[data-acao="retirar-cofrinho"]');
+    if (btnGuardar || btnRendeu || btnRetirar) {
+        const id = (btnGuardar || btnRendeu || btnRetirar).dataset.id;
+        const metaRaw = cofrinhosAtuais.find((m) => m.id === id);
+        if (!metaRaw) return;
+        const meta = normalizarCofrinho(metaRaw);
+
+        const msgPrompt = btnGuardar
+            ? `quanto você quer guardar em "${meta.nome}"? (r$)`
+            : btnRendeu
+                ? `quanto rendeu em "${meta.nome}"? (r$)`
+                : `quanto você quer retirar de "${meta.nome}"? (r$)`;
+        const texto = prompt(msgPrompt);
+        if (texto === null) return;
+        const valor = parseFloat(texto.trim().replace(',', '.'));
+        if (!Number.isFinite(valor) || valor <= 0) {
+            alert('digita um valor válido maior que zero ( ˶ˆ ᗜ ˆ˵ )');
+            return;
+        }
+
+        let novoGuardado = meta.guardado;
+        let novoDepositado = meta.depositado;
+        if (btnGuardar) {
+            novoGuardado = Math.round((meta.guardado + valor) * 100) / 100;
+            novoDepositado = Math.round((meta.depositado + valor) * 100) / 100;
+        } else if (btnRendeu) {
+            novoGuardado = Math.round((meta.guardado + valor) * 100) / 100;
+        } else {
+            novoGuardado = Math.max(0, Math.round((meta.guardado - valor) * 100) / 100);
+            novoDepositado = Math.min(meta.depositado, novoGuardado);
+        }
+
+        const atualizado = {
+            nome: meta.nome,
+            alvo: meta.alvo,
+            guardado: novoGuardado,
+            depositado: novoDepositado,
+            taxaMensal: meta.taxaMensal
+        };
+        try {
+            if (globalUid) {
+                await set(ref(db, `financas/${globalUid}/cofrinhos/${id}`), atualizado);
+            } else {
+                salvarCofrinhoLocal(id, atualizado);
+                carregarCofrinhos();
+            }
+        } catch {
+            alert('ops (｡•́︿•̀｡) não consegui atualizar a meta');
+        }
+        return;
+    }
+
+    const btnApagar = e.target.closest('[data-acao="apagar-cofrinho"]');
+    if (btnApagar) {
+        const id = btnApagar.dataset.id;
+        const meta = cofrinhosAtuais.find((m) => m.id === id);
+        if (!meta || !confirm(`apagar a meta "${meta.nome}"?`)) return;
+        try {
+            if (globalUid) {
+                await remove(ref(db, `financas/${globalUid}/cofrinhos/${id}`));
+            } else {
+                removerCofrinhoLocal(id);
+                carregarCofrinhos();
+            }
+        } catch {
+            alert('ops (｡•́︿•̀｡) não consegui apagar a meta');
+        }
+    }
+});
+
 $('btnToggleFixaForm').addEventListener('click', () => {
     const form = $('fixaForm');
     form.hidden = !form.hidden;
@@ -1287,6 +2155,15 @@ async function encontrarParcelasRelacionadas(gastoAlvo, mesAlvo, idAlvo) {
 }
 
 corpoTabela.addEventListener('click', async (e) => {
+    const btnEdit = e.target.closest('[data-acao="editar"]');
+    if (btnEdit) {
+        const mesAlvo = btnEdit.dataset.mes;
+        const idAlvo = btnEdit.dataset.id;
+        const item = gastosAtuais.find((g) => g.id === idAlvo);
+        if (item) abrirModalEdit(item, mesAlvo);
+        return;
+    }
+
     const btnPago = e.target.closest('[data-acao="toggle-pago"]');
     if (btnPago) {
         const mesAlvo = btnPago.dataset.mes;
@@ -1344,5 +2221,199 @@ corpoTabela.addEventListener('click', async (e) => {
         }
     } catch (erro) {
         alert("ops (｡•́︿•̀｡) não consegui excluir");
+    }
+});
+
+// ---------- Retrospectiva / Fechamento do mês ----------
+function calcularMaiorOfensivaCartao(lista, mesIso) {
+    const [ano, mes] = String(mesIso || mesAtualReal()).split('-').map(Number);
+    if (!ano || !mes) return 0;
+
+    const inicioMes = `${ano}-${pad2(mes)}-01`;
+    const fimCalendario = `${ano}-${pad2(mes)}-${pad2(ultimoDiaDoMes(ano, mes))}`;
+    const hoje = hojeLocal();
+    const limiteFim = mesIso === hoje.slice(0, 7) ? hoje : (mesIso < hoje.slice(0, 7) ? fimCalendario : inicioMes);
+
+    const datasCartao = [...new Set(
+        lista
+            .filter((g) => g.tipo === 'saida' && g.meio === 'credito' && typeof g.data === 'string')
+            .map((g) => g.data.split('T')[0])
+            .filter((d) => d >= inicioMes && d <= limiteFim)
+    )].sort();
+
+    if (!datasCartao.length) {
+        return limiteFim >= inicioMes ? Math.max(0, diasEntre(inicioMes, limiteFim) + 1) : 0;
+    }
+
+    let maior = 0;
+    // antes da primeira compra no mês
+    maior = Math.max(maior, diasEntre(inicioMes, datasCartao[0]));
+    // entre compras consecutivas
+    for (let i = 1; i < datasCartao.length; i++) {
+        maior = Math.max(maior, Math.max(0, diasEntre(datasCartao[i - 1], datasCartao[i]) - 1));
+    }
+    // depois da última compra até o fim do período observado
+    maior = Math.max(maior, Math.max(0, diasEntre(datasCartao[datasCartao.length - 1], limiteFim)));
+    return maior;
+}
+
+function criarCardRetro(label, valor, detalhe = '') {
+    const card = document.createElement('div');
+    card.className = 'retro-card';
+
+    const spanLabel = document.createElement('span');
+    spanLabel.className = 'retro-label';
+    spanLabel.textContent = label;
+
+    const spanVal = document.createElement('strong');
+    spanVal.className = 'retro-valor';
+    spanVal.textContent = valor;
+
+    card.append(spanLabel, spanVal);
+    if (detalhe) {
+        const spanDet = document.createElement('span');
+        spanDet.className = 'retro-detalhe';
+        spanDet.textContent = detalhe;
+        card.appendChild(spanDet);
+    }
+    return card;
+}
+
+function abrirModalRetro() {
+    const mesIso = filtroMes.value || mesAtualReal();
+    const mesLabel = formatarMesCurto(mesIso);
+
+    let totalEntradas = 0;
+    let totalSaidas = 0;
+    let totalCredito = 0;
+    let totalPix = 0;
+    let totalBoleto = 0;
+    const porCat = {};
+
+    for (const g of gastosAtuais) {
+        const val = Number(g.valor) || 0;
+        if (g.tipo === 'entrada') {
+            totalEntradas += val;
+        } else {
+            totalSaidas += val;
+            if (g.meio === 'credito') totalCredito += val;
+            else if (g.meio === 'pix') totalPix += val;
+            else if (g.meio === 'boleto') totalBoleto += val;
+            const cat = g.categoria || 'outros';
+            porCat[cat] = (porCat[cat] || 0) + val;
+        }
+    }
+
+    const saldo = totalEntradas - totalSaidas;
+    const taxaEconomia = totalEntradas > 0 ? Math.round((saldo / totalEntradas) * 100) : null;
+
+    let campeaNome = 'nenhuma ainda';
+    let campeaValor = 0;
+    let campeaPct = 0;
+    for (const [cat, val] of Object.entries(porCat)) {
+        if (val > campeaValor) {
+            campeaValor = val;
+            campeaNome = NOMES_CAT[cat] || cat;
+        }
+    }
+    if (totalSaidas > 0 && campeaValor > 0) {
+        campeaPct = Math.round((campeaValor / totalSaidas) * 100);
+    }
+
+    const maiorOfensiva = calcularMaiorOfensivaCartao(gastosAtuais, mesIso);
+
+    $('retroModalTitle').textContent = `resumo de ${mesLabel} ⋆˚꩜｡`;
+
+    let humor = 'ainda sem lançamentos neste mês — que tal planejar seus próximos passos? (˶ᵔ ᵕ ᵔ˶)';
+    if (totalEntradas > 0 || totalSaidas > 0) {
+        if (totalEntradas > 0 && saldo > 0 && taxaEconomia >= 20) {
+            humor = `mês incrível! você guardou ${taxaEconomia}% do que entrou — seu ninho está orgulhoso (˶ᵔ ᵕ ᵔ˶)♡`;
+        } else if (saldo > 0) {
+            humor = `mês no azul! sobrou ${brl.format(saldo)} livre depois de todas as saídas ⋆｡˚`;
+        } else if (saldo < 0) {
+            humor = `mês apertadinho: as saídas passaram das entradas em ${brl.format(Math.abs(saldo))}. vamos respirar e ajustar no próximo!`;
+        } else {
+            humor = `mês equilibrado: você gastou exatamente o que entrou ✧`;
+        }
+    }
+    $('retroHumor').textContent = humor;
+
+    const grid = $('retroGrid');
+    grid.replaceChildren(
+        criarCardRetro(
+            'saldo final',
+            `${saldo < 0 ? '-' : ''}${brl.format(Math.abs(saldo))}`,
+            taxaEconomia !== null ? `taxa de economia: ${taxaEconomia}%` : `entradas: ${brl.format(totalEntradas)}`
+        ),
+        criarCardRetro(
+            'categoria campeã',
+            campeaNome,
+            campeaValor > 0 ? `${brl.format(campeaValor)} (${campeaPct}%)` : 'sem saídas'
+        ),
+        criarCardRetro(
+            'maior ofensiva',
+            `${maiorOfensiva} ${maiorOfensiva === 1 ? 'dia' : 'dias'}`,
+            'sem passar o cartão'
+        ),
+        criarCardRetro(
+            'total de saídas',
+            brl.format(totalSaidas),
+            `meta cartão: ${brl.format(userConfig.limite)}`
+        )
+    );
+
+    const meios = $('retroMeios');
+    meios.replaceChildren();
+    const itensMeio = [
+        `crédito: ${brl.format(totalCredito)}`,
+        `pix/débito: ${brl.format(totalPix)}`,
+        `boletos: ${brl.format(totalBoleto)}`
+    ];
+    for (const texto of itensMeio) {
+        const span = document.createElement('span');
+        span.textContent = texto;
+        meios.appendChild(span);
+    }
+
+    textoRetroAtual = [
+        `ninho — resumo de ${mesLabel} ⋆˚`,
+        `entradas: ${brl.format(totalEntradas)}`,
+        `saídas: ${brl.format(totalSaidas)}`,
+        `saldo: ${saldo < 0 ? '-' : ''}${brl.format(Math.abs(saldo))}${taxaEconomia !== null ? ` (${taxaEconomia}% de economia)` : ''}`,
+        `crédito: ${brl.format(totalCredito)} | pix/débito: ${brl.format(totalPix)} | boletos: ${brl.format(totalBoleto)}`,
+        `categoria campeã: ${campeaNome}${campeaValor > 0 ? ` (${brl.format(campeaValor)}, ${campeaPct}%)` : ''}`,
+        `maior sequência sem cartão: ${maiorOfensiva} ${maiorOfensiva === 1 ? 'dia' : 'dias'}`
+    ].join('\n').toLowerCase();
+
+    const btnCopiar = $('btnCopiarRetro');
+    btnCopiar.innerHTML = '<i class="ph ph-copy" aria-hidden="true"></i> copiar resumo ♡';
+
+    registrarModalNoHistorico('retro');
+    retroModal.classList.add('active');
+}
+
+function fecharModalRetro(porPopstate = false) {
+    retroModal.classList.remove('active');
+    if (!porPopstate) limparModalDoHistorico('retro');
+    else if (modalHistoricoAtivo === 'retro') modalHistoricoAtivo = null;
+}
+
+$('btnRetrospectiva').addEventListener('click', abrirModalRetro);
+$('btnCloseRetroModal').addEventListener('click', () => fecharModalRetro());
+$('btnCloseRetroModalX').addEventListener('click', () => fecharModalRetro());
+retroModal.addEventListener('click', (e) => {
+    if (e.target === retroModal) fecharModalRetro();
+});
+
+$('btnCopiarRetro').addEventListener('click', async () => {
+    const btn = $('btnCopiarRetro');
+    try {
+        await navigator.clipboard.writeText(textoRetroAtual);
+        btn.innerHTML = '<i class="ph ph-check" aria-hidden="true"></i> copiado ✓';
+        setTimeout(() => {
+            btn.innerHTML = '<i class="ph ph-copy" aria-hidden="true"></i> copiar resumo ♡';
+        }, 2000);
+    } catch {
+        alert('não consegui copiar automaticamente (｡•́︿•̀｡)');
     }
 });

@@ -5,6 +5,7 @@
 const KEY_CONFIG = 'financas_local_config_v1';
 const KEY_FATURAS = 'financas_local_faturas_v1';
 const KEY_FIXAS = 'financas_local_fixas_v1';
+const KEY_COFRINHOS = 'financas_local_cofrinhos_v1';
 
 function lerJSON(chave, fallback) {
     try {
@@ -111,6 +112,26 @@ export function removerContaFixaLocal(id) {
     }
 }
 
+// ---------- Cofrinho / Metas de economia ----------
+export function lerCofrinhosLocal() {
+    const dados = lerJSON(KEY_COFRINHOS, {});
+    return dados && typeof dados === 'object' ? dados : {};
+}
+
+export function salvarCofrinhoLocal(id, meta) {
+    const cofrinhos = lerCofrinhosLocal();
+    cofrinhos[id] = meta;
+    return salvarJSON(KEY_COFRINHOS, cofrinhos);
+}
+
+export function removerCofrinhoLocal(id) {
+    const cofrinhos = lerCofrinhosLocal();
+    if (cofrinhos[id]) {
+        delete cofrinhos[id];
+        salvarJSON(KEY_COFRINHOS, cofrinhos);
+    }
+}
+
 export function contarGastosLocais() {
     const faturas = lerFaturasLocal();
     let total = 0;
@@ -124,7 +145,8 @@ export function temDadosLocais() {
     return (
         Boolean(lerConfigLocal()) ||
         contarGastosLocais() > 0 ||
-        Object.keys(lerContasFixasLocal()).length > 0
+        Object.keys(lerContasFixasLocal()).length > 0 ||
+        Object.keys(lerCofrinhosLocal()).length > 0
     );
 }
 
@@ -133,6 +155,7 @@ export function limparDadosLocais() {
         localStorage.removeItem(KEY_CONFIG);
         localStorage.removeItem(KEY_FATURAS);
         localStorage.removeItem(KEY_FIXAS);
+        localStorage.removeItem(KEY_COFRINHOS);
     } catch {
         // ignora erros de storage indisponível
     }

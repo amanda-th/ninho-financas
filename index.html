@@ -149,6 +149,40 @@
                             </span>
                         </label>
                     </div>
+
+                    <div class="theme-option">
+                        <input type="radio" name="configTema" id="tema-midnight-lavender" value="theme-midnight-lavender" class="visually-hidden">
+                        <label for="tema-midnight-lavender" class="theme-card" data-theme="theme-midnight-lavender">
+                            <span class="theme-card-header">
+                                <span class="theme-name">midnight lavender ☾</span>
+                                <i class="ph-fill ph-check-circle theme-check" aria-hidden="true"></i>
+                            </span>
+                            <span class="theme-swatches" aria-hidden="true">
+                                <span class="swatch swatch-bg"></span>
+                                <span class="swatch swatch-surface"></span>
+                                <span class="swatch swatch-primary"></span>
+                                <span class="swatch swatch-ink"></span>
+                                <span class="swatch swatch-text"></span>
+                            </span>
+                        </label>
+                    </div>
+
+                    <div class="theme-option">
+                        <input type="radio" name="configTema" id="tema-cozy-espresso" value="theme-cozy-espresso" class="visually-hidden">
+                        <label for="tema-cozy-espresso" class="theme-card" data-theme="theme-cozy-espresso">
+                            <span class="theme-card-header">
+                                <span class="theme-name">cozy espresso ☕</span>
+                                <i class="ph-fill ph-check-circle theme-check" aria-hidden="true"></i>
+                            </span>
+                            <span class="theme-swatches" aria-hidden="true">
+                                <span class="swatch swatch-bg"></span>
+                                <span class="swatch swatch-surface"></span>
+                                <span class="swatch swatch-primary"></span>
+                                <span class="swatch swatch-ink"></span>
+                                <span class="swatch swatch-text"></span>
+                            </span>
+                        </label>
+                    </div>
                 </div>
             </fieldset>
 
@@ -265,6 +299,132 @@
     </div>
 </div>
 
+<!-- Modal de editar lançamento -->
+<div id="editModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+    <div class="modal-content auth-modal-content">
+        <div class="modal-header">
+            <h3 id="editModalTitle">editar lançamento ✎</h3>
+            <button type="button" id="btnCloseEditModalX" class="btn-modal-close" aria-label="fechar edição" title="fechar">
+                <i class="ph ph-x" aria-hidden="true"></i>
+            </button>
+        </div>
+        <p id="editModalSubtitle" class="edit-parcela-aviso" hidden></p>
+
+        <form id="editForm">
+            <div class="tipo-tabs" role="tablist" aria-label="tipo do lançamento">
+                <button type="button" class="tipo-tab active" id="btnEditTipoSaida" data-tipo="saida" role="tab" aria-selected="true">
+                    <i class="ph ph-arrow-up-right" aria-hidden="true"></i> saída
+                </button>
+                <button type="button" class="tipo-tab" id="btnEditTipoEntrada" data-tipo="entrada" role="tab" aria-selected="false">
+                    <i class="ph ph-arrow-down-left" aria-hidden="true"></i> entrada
+                </button>
+            </div>
+
+            <div class="form-group">
+                <label for="editValor">valor (r$)</label>
+                <input type="number" id="editValor" step="0.01" min="0.01" required>
+            </div>
+
+            <div class="form-group">
+                <label for="editLocal">descrição</label>
+                <input type="text" id="editLocal" required>
+            </div>
+
+            <div class="form-group">
+                <label for="editData">data</label>
+                <input type="date" id="editData" required>
+            </div>
+
+            <div class="form-group" id="editGrupoMeio">
+                <label for="editMeio">forma de pagamento</label>
+                <select id="editMeio">
+                    <option value="credito">cartão de crédito</option>
+                    <option value="pix">pix / débito</option>
+                    <option value="boleto">boleto / conta fixa</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="editCategoria">categoria</label>
+                <select id="editCategoria" required></select>
+            </div>
+
+            <div class="form-group" id="editGrupoPago" hidden>
+                <label class="checkbox-group">
+                    <input type="checkbox" id="editPago">
+                    já foi pago? ✓
+                </label>
+            </div>
+
+            <button type="submit" id="btnEditSubmit">salvar alterações ♡</button>
+            <button type="button" id="btnCloseEditModal" class="btn-quick" style="width: 100%; border: none; text-align: center; justify-content: center; margin-top: 10px;">cancelar</button>
+        </form>
+    </div>
+</div>
+
+<!-- Modal de retrospectiva / fechamento do mês -->
+<div id="retroModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="retroModalTitle">
+    <div class="modal-content auth-modal-content">
+        <div class="modal-header">
+            <h3 id="retroModalTitle">retrospectiva ⋆˚꩜｡</h3>
+            <button type="button" id="btnCloseRetroModalX" class="btn-modal-close" aria-label="fechar retrospectiva" title="fechar">
+                <i class="ph ph-x" aria-hidden="true"></i>
+            </button>
+        </div>
+        <p id="retroHumor" class="retro-humor"></p>
+        <div class="retro-grid" id="retroGrid"></div>
+        <div class="retro-meios" id="retroMeios"></div>
+        <button type="button" id="btnCopiarRetro" class="btn-retro-copiar">
+            <i class="ph ph-copy" aria-hidden="true"></i> copiar resumo ♡
+        </button>
+        <button type="button" id="btnCloseRetroModal" class="btn-quick" style="width: 100%; border: none; text-align: center; justify-content: center; margin-top: 10px;">fechar</button>
+    </div>
+</div>
+
+<!-- Modal de editar meta do cofrinho -->
+<div id="cofrinhoModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="cofrinhoModalTitle">
+    <div class="modal-content auth-modal-content">
+        <div class="modal-header">
+            <h3 id="cofrinhoModalTitle">editar meta ✎</h3>
+            <button type="button" id="btnCloseCofrinhoModalX" class="btn-modal-close" aria-label="fechar edição de meta" title="fechar">
+                <i class="ph ph-x" aria-hidden="true"></i>
+            </button>
+        </div>
+
+        <form id="editCofrinhoForm">
+            <div class="form-group">
+                <label for="editCofrinhoNome">nome da meta</label>
+                <input type="text" id="editCofrinhoNome" required>
+            </div>
+
+            <div class="form-group">
+                <label for="editCofrinhoAlvo">valor da meta (r$)</label>
+                <input type="number" id="editCofrinhoAlvo" step="0.01" min="0.01" required>
+            </div>
+
+            <div class="form-group">
+                <label for="editCofrinhoGuardado">saldo atual no cofrinho (r$)</label>
+                <input type="number" id="editCofrinhoGuardado" step="0.01" min="0" required>
+            </div>
+
+            <div class="form-group">
+                <label for="editCofrinhoDepositado">total depositado do seu bolso (r$)</label>
+                <input type="number" id="editCofrinhoDepositado" step="0.01" min="0" required>
+            </div>
+
+            <div class="form-group">
+                <label for="editCofrinhoTaxa">rendimento estimado (% ao mês — opcional)</label>
+                <input type="number" id="editCofrinhoTaxa" step="0.01" min="0" max="100" placeholder="ex: 0.85">
+            </div>
+
+            <div class="cofrinho-preview-rend" id="editCofrinhoPreview"></div>
+
+            <button type="submit" id="btnEditCofrinhoSubmit">salvar meta ♡</button>
+            <button type="button" id="btnCloseCofrinhoModal" class="btn-quick" style="width: 100%; border: none; text-align: center; justify-content: center; margin-top: 10px;">cancelar</button>
+        </form>
+    </div>
+</div>
+
 <div class="container app-container" id="appContainer">
 
     <div class="header-tools">
@@ -377,9 +537,23 @@
                 <div class="dashboard-top">
                     <div class="bloco-fatura">
                         <span>mês ✧</span>
-                        <input type="month" id="filtroMes" class="input-mes" aria-label="Mês de referência">
+                        <div class="mes-nav">
+                            <button type="button" id="btnMesAnterior" class="btn-mes-nav" aria-label="mês anterior" title="mês anterior">
+                                <i class="ph ph-caret-left" aria-hidden="true"></i>
+                            </button>
+                            <input type="month" id="filtroMes" class="input-mes" aria-label="Mês de referência">
+                            <button type="button" id="btnMesProximo" class="btn-mes-nav" aria-label="próximo mês" title="próximo mês">
+                                <i class="ph ph-caret-right" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <button type="button" id="btnMesHoje" class="btn-mes-hoje" hidden>hoje</button>
                     </div>
-                    <span id="badgePendentes" class="badge-pendentes" hidden></span>
+                    <div class="dashboard-top-acoes">
+                        <span id="badgePendentes" class="badge-pendentes" hidden></span>
+                        <button type="button" id="btnRetrospectiva" class="btn-quick btn-retro">
+                            <i class="ph ph-sparkle" aria-hidden="true"></i> resumo
+                        </button>
+                    </div>
                 </div>
 
                 <div class="resumo-cards">
@@ -420,6 +594,8 @@
                     </button>
                 </div>
 
+                <div class="alerta-fixas" id="alertaFixas" hidden></div>
+
                 <form id="fixaForm" class="fixa-form" hidden>
                     <div class="fixa-form-row">
                         <input type="text" id="fixaNome" placeholder="ex: internet, celular..." aria-label="Nome da conta fixa" required style="flex: 2;">
@@ -447,6 +623,35 @@
                 <div class="lista-fixas" id="listaFixas">
                     <!-- Preenchido via JS -->
                 </div>
+            </div>
+
+            <div class="radar-container" id="radarContainer" hidden>
+                <div class="radar-header">
+                    <h3><i class="ph ph-sparkle" aria-hidden="true"></i> radar de parcelas futuras</h3>
+                    <span class="radar-total" id="radarTotal"></span>
+                </div>
+                <div class="radar-grid" id="listaRadar"></div>
+            </div>
+
+            <div class="cofrinho-container" id="cofrinhoContainer">
+                <div class="fixas-header">
+                    <h3><i class="ph ph-piggy-bank" aria-hidden="true"></i> cofrinho & metas ♡</h3>
+                    <button type="button" id="btnToggleCofrinhoForm" class="btn-quick">
+                        <i class="ph ph-plus" aria-hidden="true"></i> nova meta
+                    </button>
+                </div>
+                <form id="cofrinhoForm" class="fixa-form" hidden>
+                    <div class="fixa-form-row">
+                        <input type="text" id="cofrinhoNome" placeholder="ex: reserva, viagem, notebook..." aria-label="Nome da meta" required style="flex: 2;">
+                        <input type="number" id="cofrinhoAlvo" step="0.01" min="0.01" placeholder="meta (r$)" aria-label="Valor da meta" required style="flex: 1;">
+                    </div>
+                    <div class="fixa-form-row">
+                        <input type="number" id="cofrinhoInicial" step="0.01" min="0" placeholder="já guardado (opcional)" aria-label="Valor já guardado" style="flex: 1;">
+                        <input type="number" id="cofrinhoTaxa" step="0.01" min="0" max="100" placeholder="rendimento % ao mês (opcional)" aria-label="Rendimento mensal estimado" style="flex: 1;">
+                    </div>
+                    <button type="submit" class="btn-fixa-salvar">criar meta ♡</button>
+                </form>
+                <div class="lista-cofrinhos" id="listaCofrinhos"></div>
             </div>
 
             <div class="resumo-insights">
@@ -479,6 +684,14 @@
                     </div>
                 </div>
 
+                <div class="busca-wrap">
+                    <i class="ph ph-magnifying-glass busca-icon" aria-hidden="true"></i>
+                    <input type="search" id="inputBuscaHistorico" class="input-busca" placeholder="buscar por nome ou categoria..." aria-label="Buscar lançamentos" autocomplete="off">
+                    <button type="button" id="btnLimparBusca" class="btn-limpar-busca" aria-label="limpar busca" hidden>
+                        <i class="ph ph-x" aria-hidden="true"></i>
+                    </button>
+                </div>
+
                 <div class="filtro-pills" id="filtroTipoGroup" role="tablist" aria-label="filtrar lançamentos">
                     <button type="button" class="filtro-pill active" data-filtro="todos" role="tab" aria-selected="true">todos</button>
                     <button type="button" class="filtro-pill" data-filtro="entrada" role="tab" aria-selected="false">entradas</button>
@@ -487,6 +700,8 @@
                     <button type="button" class="filtro-pill" data-filtro="boleto" role="tab" aria-selected="false">boletos</button>
                     <button type="button" class="filtro-pill" data-filtro="pendentes" role="tab" aria-selected="false">pendentes</button>
                 </div>
+
+                <div class="resumo-busca" id="resumoBusca" hidden></div>
 
                 <div class="lista-lancamentos" id="corpoTabela" role="list">
                     <!-- Preenchido via JS -->

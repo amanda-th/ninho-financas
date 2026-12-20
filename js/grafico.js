@@ -26,7 +26,9 @@ const CORES = {
     'theme-summer-dream': ['#967aa1', '#5a6fa8', '#c48ea6', '#7b87b8', '#b08ec2', '#6a8f8f', '#6a8599'],
     'theme-ocean-pearl': ['#47aca1', '#6b9cd7', '#c68997', '#b69451', '#a28fd8', '#d08b6c', '#71a978'],
     'theme-fresh-greens': ['#78a953', '#c09151', '#59aa91', '#d18690', '#779ecf', '#9c86c4', '#ad9b4b'],
-    'theme-cozy-earth': ['#7e9f88', '#bf8d70', '#a190ba', '#b38d8d', '#7a9cb1', '#c29b5b', '#a49662']
+    'theme-cozy-earth': ['#7e9f88', '#bf8d70', '#a190ba', '#b38d8d', '#7a9cb1', '#c29b5b', '#a49662'],
+    'theme-midnight-lavender': ['#c8b6e2', '#89b8e6', '#e6b89c', '#7be0a5', '#f29cb8', '#a3c9e2', '#d4c38e'],
+    'theme-cozy-espresso': ['#e6b89c', '#8cc2b0', '#e89ca8', '#c7b0e0', '#d9c47e', '#8fb6d9', '#c9a38b']
 };
 
 const cssVar = (nome) => getComputedStyle(document.documentElement).getPropertyValue(nome).trim();
