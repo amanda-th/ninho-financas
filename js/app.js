@@ -10,7 +10,7 @@ import {
 import { db, auth } from './firebase.js';
 import { pad2, hojeLocal, horaLocal, ultimoDiaDoMes, somarMeses, mesDaFatura, diasRestantesNoCiclo, diasNoCiclo, diasEntre } from './datas.js';
 import { gerarCSV, lerCSV } from './csv.js';
-import { NOMES_CAT, desenharGrafico, destruirGrafico } from './grafico.js';
+import { NOMES_CAT, desenharGrafico, destruirGrafico, atualizarGrafico } from './grafico.js';
 import {
     gerarIdLocal,
     lerConfigLocal,
@@ -55,7 +55,8 @@ const PADRAO = {
         { nome: 'Mercado', cat: 'mercado' },
         { nome: 'Transporte', cat: 'transporte' },
         { nome: 'Farmácia', cat: 'saude' }
-    ]
+    ],
+    orcamentos: {}
 };
 let userConfig = { ...PADRAO };
 let globalUid = null;
@@ -68,6 +69,7 @@ let filtroAtivo = 'todos'; // 'todos' | 'entrada' | 'credito' | 'pix' | 'boleto'
 let termoBusca = '';
 let editando = null; // { mes, id, original }
 let editandoCofrinhoId = null;
+let editandoFixaId = null;
 let tipoEdicao = 'saida';
 let unsubFatura = null;
 let unsubConfig = null;
@@ -80,12 +82,19 @@ let comparativoMesAnterior = null; // { mes, totalSaidas }
 let radarReqId = 0;
 let comparativoReqId = 0;
 let textoRetroAtual = '';
+let ultimoSnapshotDashboard = null;
+let ultimoRadar = null;
 
 const CATEGORIAS_SAIDA = [
     { value: 'mercado', label: 'mercado' },
-    { value: 'transporte', label: 'transporte' },
     { value: 'alimentacao', label: 'alimentação fora' },
-    { value: 'saude', label: 'saúde/beleza' },
+    { value: 'transporte', label: 'transporte' },
+    { value: 'saude', label: 'saúde' },
+    { value: 'beleza', label: 'beleza' },
+    { value: 'roupas', label: 'roupas & acessórios' },
+    { value: 'casa', label: 'casa' },
+    { value: 'estudos', label: 'estudos' },
+    { value: 'pets', label: 'pets' },
     { value: 'lazer', label: 'lazer / assinaturas' },
     { value: 'contas', label: 'contas / fixas' },
     { value: 'outros', label: 'outros' }
@@ -116,7 +125,14 @@ function mesDoLancamento(dataIso, tipo, meio) {
     return dataIso.slice(0, 7);
 }
 
-const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const brlReal = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const brl = {
+    format(valor) {
+        return document.documentElement.classList.contains('privacy-mode')
+            ? 'R$ ---'
+            : brlReal.format(valor);
+    }
+};
 
 inputDataGasto.value = hojeLocal();
 
@@ -202,8 +218,36 @@ function abrirModalConfig(primeiraVez = false) {
         }
     }
 
+    popularCamposOrcamentos();
+
     $('spanMesReset').textContent = filtroMes.value || "este mês";
     configModal.classList.add('active');
+}
+
+function popularCamposOrcamentos() {
+    const grid = $('configOrcamentosGrid');
+    if (!grid) return;
+    const orcamentos = userConfig.orcamentos && typeof userConfig.orcamentos === 'object' ? userConfig.orcamentos : {};
+    grid.replaceChildren();
+    for (const cat of CATEGORIAS_SAIDA) {
+        const item = document.createElement('div');
+        item.className = 'config-orcamento-item';
+        const label = document.createElement('label');
+        const inputId = `orcamentoCat_${cat.value}`;
+        label.htmlFor = inputId;
+        label.textContent = cat.label;
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.id = inputId;
+        input.step = '0.01';
+        input.min = '0';
+        input.placeholder = 'sem limite';
+        input.dataset.orcamentoCat = cat.value;
+        const val = Number(orcamentos[cat.value]);
+        input.value = Number.isFinite(val) && val > 0 ? val : '';
+        item.append(label, input);
+        grid.appendChild(item);
+    }
 }
 
 // Pré-visualização ao vivo da paleta escolhida (só salva ao clicar em "salvar preferências")
@@ -260,6 +304,17 @@ $('configForm').addEventListener('submit', async (e) => {
     if (!Number.isFinite(limite) || limite <= 0) { alert("ops (｡•́︿•̀｡) a meta precisa ser maior que zero"); return; }
     if (!Number.isInteger(diaFechamento) || diaFechamento < 1 || diaFechamento > 31) { alert("ops (｡•́︿•̀｡) o dia do ciclo vai de 1 a 31"); return; }
 
+    const orcamentos = {};
+    const gridOrc = $('configOrcamentosGrid');
+    if (gridOrc) {
+        for (const input of gridOrc.querySelectorAll('[data-orcamento-cat]')) {
+            const v = parseFloat(input.value);
+            if (Number.isFinite(v) && v > 0) {
+                orcamentos[input.dataset.orcamentoCat] = v;
+            }
+        }
+    }
+
     const novaConfig = {
         limite,
         diaFechamento,
@@ -267,7 +322,8 @@ $('configForm').addEventListener('submit', async (e) => {
         atalhos: [0, 1, 2].map((i) => ({
             nome: $(`shortcut${i}Name`).value.trim(),
             cat: $(`shortcut${i}Cat`).value
-        }))
+        })),
+        orcamentos
     };
 
     try {
@@ -527,6 +583,23 @@ async function atualizarRadarParcelas() {
         return;
     }
 
+    ultimoRadar = { resumoMeses, totalGeral };
+    renderizarRadarParcelas();
+}
+
+function renderizarRadarParcelas() {
+    const container = $('radarContainer');
+    const lista = $('listaRadar');
+    const totalEl = $('radarTotal');
+    if (!container || !lista || !totalEl) return;
+
+    if (!ultimoRadar || !ultimoRadar.resumoMeses.length) {
+        container.hidden = true;
+        lista.replaceChildren();
+        return;
+    }
+
+    const { resumoMeses, totalGeral } = ultimoRadar;
     totalEl.textContent = `total futuro: ${brl.format(totalGeral)}`;
     lista.replaceChildren();
     for (const item of resumoMeses) {
@@ -815,7 +888,11 @@ function renderizarContasFixas(mesDesejado) {
 
         const meta = document.createElement('span');
         meta.className = 'fixa-meta';
-        meta.textContent = `dia ${pad2(fixa.diaVencimento || 1)} · ${NOMES_MEIO[fixa.meio] || 'boleto'} · ${brl.format(Number(fixa.valor) || 0)}`;
+        meta.append(`dia ${pad2(fixa.diaVencimento || 1)} · ${NOMES_MEIO[fixa.meio] || 'boleto'} · `);
+        const valorEl = document.createElement('span');
+        valorEl.className = 'valor-sensivel';
+        valorEl.textContent = brl.format(Number(fixa.valor) || 0);
+        meta.appendChild(valorEl);
         info.append(nome, meta);
 
         const acoes = document.createElement('div');
@@ -830,6 +907,17 @@ function renderizarContasFixas(mesDesejado) {
         btnPagar.textContent = jaPaga ? 'pago ✓' : 'pagar ✓';
         btnPagar.title = jaPaga ? 'desmarcar pagamento deste mês' : 'lançar como pago neste mês';
 
+        const btnEditar = document.createElement('button');
+        btnEditar.type = 'button';
+        btnEditar.className = 'btn-edit';
+        btnEditar.dataset.acao = 'editar-fixa';
+        btnEditar.dataset.fixaId = fixa.id;
+        btnEditar.title = 'editar conta fixa';
+        btnEditar.setAttribute('aria-label', `editar conta fixa: ${fixa.nome}`);
+        const icEdit = document.createElement('i');
+        icEdit.className = 'ph ph-pencil-simple';
+        btnEditar.appendChild(icEdit);
+
         const btnApagar = document.createElement('button');
         btnApagar.type = 'button';
         btnApagar.className = 'btn-delete';
@@ -840,7 +928,7 @@ function renderizarContasFixas(mesDesejado) {
         icone.className = 'ph ph-trash';
         btnApagar.appendChild(icone);
 
-        acoes.append(btnPagar, btnApagar);
+        acoes.append(btnPagar, btnEditar, btnApagar);
         item.append(info, acoes);
         lista.appendChild(item);
     }
@@ -1048,8 +1136,70 @@ function carregarContasFixas() {
     }
 }
 
+function renderizarOrcamentos(dadosCategorias) {
+    const container = $('orcamentosContainer');
+    const lista = $('listaOrcamentos');
+    if (!container || !lista) return;
+
+    const orcamentos = userConfig.orcamentos && typeof userConfig.orcamentos === 'object' ? userConfig.orcamentos : {};
+    const validas = new Set(CATEGORIAS_SAIDA.map((c) => c.value));
+    const ativos = Object.entries(orcamentos)
+        .filter(([cat, limite]) => validas.has(cat) && Number.isFinite(Number(limite)) && Number(limite) > 0)
+        .map(([cat, limite]) => {
+            const teto = Number(limite);
+            const gasto = Number(dadosCategorias[cat]) || 0;
+            const ratio = gasto / teto;
+            return { cat, teto, gasto, ratio };
+        })
+        .sort((a, b) => b.ratio - a.ratio);
+
+    if (!ativos.length) {
+        container.hidden = true;
+        lista.replaceChildren();
+        return;
+    }
+
+    container.hidden = false;
+    lista.replaceChildren();
+    for (const { cat, teto, gasto, ratio } of ativos) {
+        const pct = Math.round(ratio * 100);
+        const estourado = gasto > teto;
+        const alerta = !estourado && pct >= 80;
+
+        const item = document.createElement('div');
+        item.className = `orcamento-item${estourado ? ' estourado' : (alerta ? ' alerta' : '')}`;
+
+        const topo = document.createElement('div');
+        topo.className = 'orcamento-topo';
+        const nomeEl = document.createElement('span');
+        nomeEl.className = 'orcamento-nome';
+        nomeEl.textContent = NOMES_CAT[cat] || cat;
+        const valEl = document.createElement('span');
+        valEl.className = 'orcamento-valores';
+        valEl.textContent = `${brl.format(gasto)} / ${brl.format(teto)}`;
+        topo.append(nomeEl, valEl);
+
+        const barBg = document.createElement('div');
+        barBg.className = 'orcamento-barra-bg';
+        const barFill = document.createElement('div');
+        barFill.className = 'orcamento-barra-fill';
+        barFill.style.width = `${Math.min(ratio * 100, 100)}%`;
+        barBg.appendChild(barFill);
+
+        const rodape = document.createElement('div');
+        rodape.className = 'orcamento-rodape';
+        rodape.textContent = estourado
+            ? `${pct}% · estourou em ${brl.format(gasto - teto)}`
+            : `${pct}% · restam ${brl.format(teto - gasto)}`;
+
+        item.append(topo, barBg, rodape);
+        lista.appendChild(item);
+    }
+}
+
 function renderizarDashboard(dados, mesDesejado) {
-    const dadosCategorias = { mercado: 0, transporte: 0, alimentacao: 0, saude: 0, lazer: 0, contas: 0, outros: 0 };
+    ultimoSnapshotDashboard = { dados, mes: mesDesejado };
+    const dadosCategorias = Object.fromEntries(CATEGORIAS_SAIDA.map((c) => [c.value, 0]));
     let totalEntradas = 0;
     let totalSaidas = 0;
     let totalCredito = 0;
@@ -1106,6 +1256,7 @@ function renderizarDashboard(dados, mesDesejado) {
     atualizarBotaoHoje(mesDesejado);
     renderizarTabela(mesDesejado);
     renderizarContasFixas(mesDesejado);
+    renderizarOrcamentos(dadosCategorias);
     gerarAnaliseInteligente(dadosCategorias, totalSaidas, totalCredito, totalEntradas, mesDesejado, gastosAtuais);
     carregarComparativoMesAnterior(mesDesejado, totalSaidas);
     atualizarRadarParcelas();
@@ -1549,12 +1700,27 @@ function abrirModalEdit(gasto, mes) {
     definirTipoEdicao(gasto.tipo, gasto.categoria);
 
     const aviso = $('editModalSubtitle');
+    const grupoPropagar = $('editGrupoPropagar');
+    const chkPropagar = $('editPropagar');
+    const labelPropagar = $('editPropagarLabel');
+
     if (gasto.parcelado) {
         aviso.hidden = false;
-        aviso.textContent = `parcela ${gasto.parcelaAtual}/${gasto.parcelaTotal}: a edição altera apenas esta parcela ♡`;
+        aviso.textContent = `parcela ${gasto.parcelaAtual}/${gasto.parcelaTotal}`;
+        grupoPropagar.hidden = false;
+        chkPropagar.checked = true;
+        labelPropagar.textContent = 'aplicar categoria, descrição e valor nas parcelas restantes ✧';
+    } else if (gasto.contaFixaId) {
+        aviso.hidden = false;
+        aviso.textContent = 'conta fixa mensal';
+        grupoPropagar.hidden = false;
+        chkPropagar.checked = true;
+        labelPropagar.textContent = 'atualizar também a conta fixa e meses restantes ✧';
     } else {
         aviso.hidden = true;
         aviso.textContent = '';
+        grupoPropagar.hidden = true;
+        chkPropagar.checked = false;
     }
 
     registrarModalNoHistorico('edit');
@@ -1602,6 +1768,7 @@ $('editForm').addEventListener('submit', async (e) => {
     const dataFinal = `${dataSelecionada}T${horaOrig}`;
     const mesNovo = mesDoLancamento(dataFinal, tipoEdicao, meio);
 
+    const propagar = !$('editGrupoPropagar').hidden && $('editPropagar').checked;
     const manterParcela = !ehEntrada && meio === 'credito' && Boolean(original.parcelado);
     const atualizado = {
         valor,
@@ -1621,25 +1788,114 @@ $('editForm').addEventListener('submit', async (e) => {
     btn.disabled = true;
     btn.textContent = 'salvando ⋆˚';
     try {
-        if (globalUid) {
-            if (mesNovo === mesAntigo) {
-                await set(ref(db, `financas/${globalUid}/faturas/${mesAntigo}/${id}`), atualizado);
-            } else {
-                await update(ref(db, `financas/${globalUid}/faturas`), {
-                    [`${mesAntigo}/${id}`]: null,
-                    [`${mesNovo}/${id}`]: atualizado
-                });
+        let propagouParcelas = false;
+
+        if (manterParcela && propagar) {
+            const relacionadas = await encontrarParcelasRelacionadas(original, mesAntigo, id);
+            const parcelaOrigNum = Number(original.parcelaAtual) || 1;
+            const restantes = relacionadas.filter((p) => {
+                if (p.mes === mesAntigo && p.id === id) return false;
+                return (Number(p.item?.parcelaAtual) || 0) > parcelaOrigNum || p.mes > mesAntigo;
+            });
+
+            if (restantes.length > 0) {
+                const grupoId = original.grupoParcela || `grp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+                atualizado.grupoParcela = grupoId;
+
+                if (globalUid) {
+                    const updates = {};
+                    if (mesNovo === mesAntigo) {
+                        updates[`${mesAntigo}/${id}`] = atualizado;
+                    } else {
+                        updates[`${mesAntigo}/${id}`] = null;
+                        updates[`${mesNovo}/${id}`] = atualizado;
+                    }
+                    for (const p of restantes) {
+                        updates[`${p.mes}/${p.id}`] = {
+                            ...p.item,
+                            local,
+                            categoria,
+                            valor,
+                            grupoParcela: grupoId
+                        };
+                    }
+                    await update(ref(db, `financas/${globalUid}/faturas`), updates);
+                } else {
+                    if (mesNovo === mesAntigo) {
+                        atualizarGastoLocal(mesAntigo, id, atualizado);
+                    } else {
+                        removerGastoLocal(mesAntigo, id);
+                        adicionarGastosLocal({ [`${mesNovo}/${id}`]: atualizado });
+                    }
+                    for (const p of restantes) {
+                        atualizarGastoLocal(p.mes, p.id, { local, categoria, valor, grupoParcela: grupoId });
+                    }
+                }
+                propagouParcelas = true;
             }
-        } else {
-            if (mesNovo === mesAntigo) {
-                atualizarGastoLocal(mesAntigo, id, atualizado);
+        }
+
+        if (!propagouParcelas) {
+            if (globalUid) {
+                if (mesNovo === mesAntigo) {
+                    await set(ref(db, `financas/${globalUid}/faturas/${mesAntigo}/${id}`), atualizado);
+                } else {
+                    await update(ref(db, `financas/${globalUid}/faturas`), {
+                        [`${mesAntigo}/${id}`]: null,
+                        [`${mesNovo}/${id}`]: atualizado
+                    });
+                }
             } else {
-                removerGastoLocal(mesAntigo, id);
-                adicionarGastosLocal({ [`${mesNovo}/${id}`]: atualizado });
+                if (mesNovo === mesAntigo) {
+                    atualizarGastoLocal(mesAntigo, id, atualizado);
+                } else {
+                    removerGastoLocal(mesAntigo, id);
+                    adicionarGastosLocal({ [`${mesNovo}/${id}`]: atualizado });
+                }
+            }
+        }
+
+        if (!ehEntrada && original.contaFixaId && propagar) {
+            const fixa = contasFixasAtuais.find((f) => f.id === original.contaFixaId);
+            if (fixa) {
+                const novaFixa = {
+                    nome: local,
+                    valor,
+                    diaVencimento: fixa.diaVencimento || 1,
+                    meio,
+                    categoria
+                };
+                if (globalUid) {
+                    await set(ref(db, `financas/${globalUid}/contasFixas/${fixa.id}`), novaFixa);
+                } else {
+                    salvarContaFixaLocal(fixa.id, novaFixa);
+                    carregarContasFixas();
+                }
+            }
+
+            const todasFaturas = globalUid
+                ? ((await get(ref(db, `financas/${globalUid}/faturas`))).val() || {})
+                : lerFaturasLocal();
+            const updatesFixa = {};
+            for (const [m, itens] of Object.entries(todasFaturas)) {
+                if (m <= mesAntigo || !itens || typeof itens !== 'object') continue;
+                for (const [fid, item] of Object.entries(itens)) {
+                    if (item && item.contaFixaId === original.contaFixaId) {
+                        if (globalUid) {
+                            updatesFixa[`${m}/${fid}`] = { ...item, local, categoria, valor, meio };
+                        } else {
+                            atualizarGastoLocal(m, fid, { local, categoria, valor, meio });
+                        }
+                    }
+                }
+            }
+            if (globalUid && Object.keys(updatesFixa).length > 0) {
+                await update(ref(db, `financas/${globalUid}/faturas`), updatesFixa);
             }
         }
 
         fecharModalEdit();
+        if (propagouParcelas) atualizarRadarParcelas();
         if (mesNovo !== filtroMes.value) {
             usuarioEscolheuMes = mesNovo !== mesAtualReal();
             filtroMes.value = mesNovo;
@@ -1717,13 +1973,13 @@ function atualizarPreviewCofrinho() {
 
     const partes = [];
     if (rend > 0) {
-        partes.push(`rendimento acumulado: +${brl.format(rend)}${depositado > 0 ? ` (+${formatarPct(pct)})` : ''}`);
+        partes.push(`rendimento acumulado: +${brlReal.format(rend)}${depositado > 0 ? ` (+${formatarPct(pct)})` : ''}`);
     } else {
         partes.push('sem rendimento registrado ainda');
     }
     if (taxa > 0) {
         const est = Math.round(((guardado * taxa) / 100) * 100) / 100;
-        partes.push(`previsão: ~+${brl.format(est)}/mês`);
+        partes.push(`previsão: ~+${brlReal.format(est)}/mês`);
     }
     el.textContent = partes.join(' · ');
 }
@@ -1876,6 +2132,12 @@ $('listaCofrinhos').addEventListener('click', async (e) => {
 
 $('btnToggleFixaForm').addEventListener('click', () => {
     const form = $('fixaForm');
+    if (editandoFixaId !== null) {
+        editandoFixaId = null;
+        form.reset();
+        const btnSalvar = form.querySelector('.btn-fixa-salvar');
+        if (btnSalvar) btnSalvar.textContent = 'salvar conta fixa ♡';
+    }
     form.hidden = !form.hidden;
     if (!form.hidden) $('fixaNome').focus();
 });
@@ -1894,16 +2156,55 @@ $('fixaForm').addEventListener('submit', async (e) => {
     }
 
     const conta = { nome, valor, diaVencimento, meio, categoria };
+    const form = $('fixaForm');
+    const btnSalvar = form.querySelector('.btn-fixa-salvar');
     try {
-        if (globalUid) {
-            const chave = push(ref(db, `financas/${globalUid}/contasFixas`)).key;
-            await set(ref(db, `financas/${globalUid}/contasFixas/${chave}`), conta);
+        if (editandoFixaId) {
+            const fixaId = editandoFixaId;
+            const mesRef = filtroMes.value || mesAtualReal();
+            if (globalUid) {
+                await set(ref(db, `financas/${globalUid}/contasFixas/${fixaId}`), conta);
+            } else {
+                salvarContaFixaLocal(fixaId, conta);
+            }
+
+            const todasFaturas = globalUid
+                ? ((await get(ref(db, `financas/${globalUid}/faturas`))).val() || {})
+                : lerFaturasLocal();
+            const updates = {};
+            for (const [m, itens] of Object.entries(todasFaturas)) {
+                if (m < mesRef || !itens || typeof itens !== 'object') continue;
+                for (const [fid, item] of Object.entries(itens)) {
+                    if (item && item.contaFixaId === fixaId) {
+                        if (globalUid) {
+                            updates[`${m}/${fid}`] = { ...item, local: nome, categoria, valor, meio };
+                        } else {
+                            atualizarGastoLocal(m, fid, { local: nome, categoria, valor, meio });
+                        }
+                    }
+                }
+            }
+            if (globalUid && Object.keys(updates).length > 0) {
+                await update(ref(db, `financas/${globalUid}/faturas`), updates);
+            }
+
+            editandoFixaId = null;
+            if (btnSalvar) btnSalvar.textContent = 'salvar conta fixa ♡';
+            if (!globalUid) {
+                carregarContasFixas();
+                carregarDashboard(mesRef);
+            }
         } else {
-            salvarContaFixaLocal(gerarIdLocal(), conta);
-            carregarContasFixas();
+            if (globalUid) {
+                const chave = push(ref(db, `financas/${globalUid}/contasFixas`)).key;
+                await set(ref(db, `financas/${globalUid}/contasFixas/${chave}`), conta);
+            } else {
+                salvarContaFixaLocal(gerarIdLocal(), conta);
+                carregarContasFixas();
+            }
         }
-        $('fixaForm').reset();
-        $('fixaForm').hidden = true;
+        form.reset();
+        form.hidden = true;
     } catch {
         alert('ops (｡•́︿•̀｡) não consegui salvar a conta fixa');
     }
@@ -1957,6 +2258,25 @@ $('listaFixas').addEventListener('click', async (e) => {
         } catch {
             alert('ops (｡•́︿•̀｡) não consegui atualizar o pagamento');
         }
+        return;
+    }
+
+    const btnEditar = e.target.closest('[data-acao="editar-fixa"]');
+    if (btnEditar) {
+        const fixaId = btnEditar.dataset.fixaId;
+        const fixa = contasFixasAtuais.find((f) => f.id === fixaId);
+        if (!fixa) return;
+        editandoFixaId = fixa.id;
+        $('fixaNome').value = fixa.nome || '';
+        $('fixaValor').value = Number(fixa.valor) || '';
+        $('fixaDia').value = fixa.diaVencimento || 1;
+        $('fixaMeio').value = fixa.meio || 'boleto';
+        $('fixaCat').value = fixa.categoria || 'contas';
+        const form = $('fixaForm');
+        const btnSalvar = form.querySelector('.btn-fixa-salvar');
+        if (btnSalvar) btnSalvar.textContent = 'atualizar conta fixa ♡';
+        form.hidden = false;
+        $('fixaNome').focus();
         return;
     }
 
@@ -2148,11 +2468,11 @@ async function encontrarParcelasRelacionadas(gastoAlvo, mesAlvo, idAlvo) {
         if (!itens || typeof itens !== 'object') continue;
         for (const [id, item] of Object.entries(itens)) {
             if ((mes === mesAlvo && id === idAlvo) || mesmaCompraParcelada(gastoAlvo, item)) {
-                encontrados.push({ mes, id });
+                encontrados.push({ mes, id, item });
             }
         }
     }
-    return encontrados.length ? encontrados : [{ mes: mesAlvo, id: idAlvo }];
+    return encontrados.length ? encontrados : [{ mes: mesAlvo, id: idAlvo, item: gastoAlvo }];
 }
 
 corpoTabela.addEventListener('click', async (e) => {
@@ -2416,5 +2736,50 @@ $('btnCopiarRetro').addEventListener('click', async () => {
         }, 2000);
     } catch {
         alert('não consegui copiar automaticamente (｡•́︿•̀｡)');
+    }
+});
+
+// ---------- Modo privacidade ----------
+const KEY_PRIVACIDADE = 'ninho_privacidade';
+
+function aplicarPrivacidade(ativo) {
+    document.documentElement.classList.toggle('privacy-mode', ativo);
+    const btn = $('btnPrivacidade');
+    const icone = $('iconePrivacidade');
+    if (icone) icone.className = ativo ? 'ph ph-eye-slash' : 'ph ph-eye';
+    if (btn) {
+        btn.setAttribute('aria-pressed', String(ativo));
+        btn.title = ativo ? 'mostrar valores' : 'ocultar valores';
+        btn.setAttribute('aria-label', ativo ? 'mostrar valores' : 'ocultar valores');
+    }
+    try {
+        localStorage.setItem(KEY_PRIVACIDADE, ativo ? '1' : '0');
+    } catch {}
+    atualizarGrafico();
+    if (ultimoSnapshotDashboard) {
+        renderizarDashboard(ultimoSnapshotDashboard.dados, ultimoSnapshotDashboard.mes);
+    }
+    renderizarCofrinhos();
+    if (ultimoRadar) {
+        renderizarRadarParcelas();
+    }
+}
+
+let privacidadeInicial = false;
+try {
+    privacidadeInicial = localStorage.getItem(KEY_PRIVACIDADE) === '1';
+} catch {}
+aplicarPrivacidade(privacidadeInicial);
+
+$('btnPrivacidade')?.addEventListener('click', () => {
+    aplicarPrivacidade(!document.documentElement.classList.contains('privacy-mode'));
+});
+
+$('btnConfigOrcamentos')?.addEventListener('click', () => {
+    abrirModalConfig(false);
+    const details = $('detailsOrcamentos');
+    if (details) {
+        details.open = true;
+        setTimeout(() => details.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 100);
     }
 });

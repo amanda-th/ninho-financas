@@ -206,6 +206,8 @@ body:has(.modal-overlay.active) {
 }
 .btn-icon:hover { transform: rotate(55deg) scale(1.08); }
 .btn-icon:active { transform: rotate(90deg) scale(0.94); }
+.btn-icon-static:hover { transform: scale(1.08); }
+.btn-icon-static:active { transform: scale(0.94); }
 
 h2 { margin-top: 0; color: var(--primary-ink); font-weight: 600; letter-spacing: 0.5px; transition: color 0.3s ease; }
 h3 { font-weight: 600; transition: color 0.3s ease; }
@@ -1633,6 +1635,7 @@ th { font-weight: 500; opacity: 0.8; }
     .fixas-container { animation: surgir 0.52s var(--ease-spring) 0.15s both; }
     .radar-container { animation: surgir 0.53s var(--ease-spring) 0.16s both; }
     .cofrinho-container { animation: surgir 0.53s var(--ease-spring) 0.17s both; }
+    .orcamentos-container { animation: surgir 0.53s var(--ease-spring) 0.175s both; }
     .resumo-insights { animation: surgir 0.54s var(--ease-spring) 0.18s both; }
     .historico-container { animation: surgir 0.55s var(--ease-spring) 0.2s both; }
     .lancamento-item { animation: surgirLinha 0.32s var(--ease-spring) both; }
@@ -1655,4 +1658,149 @@ th { font-weight: 500; opacity: 0.8; }
     .modal-content {
         transform: none !important;
     }
+}
+
+/* ---------- Modo privacidade (ocultar valores) ---------- */
+html.privacy-mode #btnPrivacidade {
+    color: var(--primary-ink);
+}
+
+/* ---------- Orçamento opcional por categoria ---------- */
+.config-orcamentos-details {
+    margin-bottom: 18px;
+}
+.config-orcamentos-details summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--primary-ink);
+    font-size: 0.98em;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 2px;
+    user-select: none;
+}
+.config-orcamentos-details summary::-webkit-details-marker {
+    display: none;
+}
+.config-orcamentos-details summary::after {
+    content: '+';
+    font-size: 1.15em;
+    font-weight: 600;
+    color: var(--primary-ink);
+    transition: transform 0.2s var(--ease-spring);
+}
+.config-orcamentos-details[open] summary::after {
+    content: '−';
+}
+.config-orcamentos-hint {
+    margin: 4px 0 12px 0;
+    font-size: 0.82em;
+    color: var(--text-color);
+    opacity: 0.78;
+}
+.config-orcamentos-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+@media (max-width: 420px) {
+    .config-orcamentos-grid {
+        grid-template-columns: 1fr;
+    }
+}
+.config-orcamento-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.config-orcamento-item label {
+    margin: 0;
+    font-size: 0.82em;
+    color: var(--text-color);
+    opacity: 0.9;
+}
+.config-orcamento-item input {
+    padding: 8px 10px;
+    font-size: 0.9em;
+}
+
+.orcamentos-container {
+    background-color: var(--surface-color);
+    padding: 16px;
+    border-radius: 16px;
+    margin-bottom: 24px;
+    border: 1px solid var(--line-color);
+    transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+.lista-orcamentos {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.orcamento-item {
+    background-color: var(--bg-color);
+    border: 1px solid var(--line-color);
+    border-radius: 14px;
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    transition: border-color 0.2s ease, background-color 0.25s ease;
+}
+.orcamento-item.alerta {
+    border-color: #d99b38;
+}
+.orcamento-item.estourado {
+    border-color: var(--danger);
+}
+.orcamento-topo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.orcamento-nome {
+    font-weight: 600;
+    font-size: 0.94em;
+    color: var(--text-color);
+}
+.orcamento-valores {
+    font-size: 0.84em;
+    font-weight: 600;
+    color: var(--primary-ink);
+}
+.orcamento-item.estourado .orcamento-valores {
+    color: var(--danger);
+}
+.orcamento-barra-bg {
+    height: 10px;
+    border-radius: 999px;
+    background-color: var(--surface-color);
+    border: 1px solid var(--line-color);
+    overflow: hidden;
+}
+.orcamento-barra-fill {
+    height: 100%;
+    background-color: var(--primary-color);
+    border-radius: 999px;
+    transition: width 0.55s var(--ease-spring), background-color 0.3s ease;
+}
+.orcamento-item.alerta .orcamento-barra-fill {
+    background-color: #d99b38;
+}
+.orcamento-item.estourado .orcamento-barra-fill {
+    background-color: var(--danger);
+}
+.orcamento-rodape {
+    font-size: 0.78em;
+    opacity: 0.8;
+    color: var(--text-color);
+}
+.orcamento-item.estourado .orcamento-rodape {
+    color: var(--danger);
+    opacity: 0.95;
+    font-weight: 500;
 }

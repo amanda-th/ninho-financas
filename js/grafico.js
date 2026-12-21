@@ -7,9 +7,14 @@ const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' 
 // Nome mostrado para cada categoria (a chave salva no banco não tem acento)
 export const NOMES_CAT = {
     mercado: 'mercado',
-    transporte: 'transporte',
     alimentacao: 'alimentação',
-    saude: 'saúde/beleza',
+    transporte: 'transporte',
+    saude: 'saúde',
+    beleza: 'beleza',
+    roupas: 'roupas',
+    casa: 'casa',
+    estudos: 'estudos',
+    pets: 'pets',
     lazer: 'lazer',
     contas: 'contas / fixas',
     outros: 'outros',
@@ -18,17 +23,17 @@ export const NOMES_CAT = {
     presente: 'presente / reembolso'
 };
 
-// Sete cores por tema, na ordem das categorias de saída. Todas têm contraste mínimo de 2,6:1
-// contra o cartão claro, para as fatias aparecerem bem mesmo sem a legenda.
+// Doze cores por tema, na ordem das categorias de saída. Todas mantêm bom contraste
+// contra o cartão do respectivo tema, para as fatias aparecerem bem mesmo sem a legenda.
 const CORES = {
-    '': ['#d68190', '#72a0ca', '#c08f55', '#71a781', '#a18ed3', '#d48b6a', '#c38f74'],
-    'theme-peachy-glow': ['#087e8b', '#ff5a5f', '#c1839f', '#5c8f99', '#e08b6f', '#8c6d9e', '#6b6b6b'],
-    'theme-summer-dream': ['#967aa1', '#5a6fa8', '#c48ea6', '#7b87b8', '#b08ec2', '#6a8f8f', '#6a8599'],
-    'theme-ocean-pearl': ['#47aca1', '#6b9cd7', '#c68997', '#b69451', '#a28fd8', '#d08b6c', '#71a978'],
-    'theme-fresh-greens': ['#78a953', '#c09151', '#59aa91', '#d18690', '#779ecf', '#9c86c4', '#ad9b4b'],
-    'theme-cozy-earth': ['#7e9f88', '#bf8d70', '#a190ba', '#b38d8d', '#7a9cb1', '#c29b5b', '#a49662'],
-    'theme-midnight-lavender': ['#c8b6e2', '#89b8e6', '#e6b89c', '#7be0a5', '#f29cb8', '#a3c9e2', '#d4c38e'],
-    'theme-cozy-espresso': ['#e6b89c', '#8cc2b0', '#e89ca8', '#c7b0e0', '#d9c47e', '#8fb6d9', '#c9a38b']
+    '': ['#d68190', '#c08f55', '#72a0ca', '#71a781', '#e08ab3', '#b883c4', '#d48b6a', '#639ea3', '#cfa05b', '#a18ed3', '#c38f74', '#9c8b85'],
+    'theme-peachy-glow': ['#087e8b', '#e08b6f', '#5c8f99', '#3f967f', '#ff5a5f', '#c1839f', '#d49a5a', '#4f7fa8', '#b07b63', '#8c6d9e', '#6b6b6b', '#8e979c'],
+    'theme-summer-dream': ['#967aa1', '#c48ea6', '#5a6fa8', '#6a8f8f', '#d488b0', '#b08ec2', '#b88f7a', '#6886b8', '#a89668', '#7b87b8', '#6a8599', '#8f8799'],
+    'theme-ocean-pearl': ['#47aca1', '#c68997', '#6b9cd7', '#71a978', '#d989a8', '#a28fd8', '#d08b6c', '#4c8fa6', '#b69451', '#7f93c9', '#6e9c8c', '#8b99a1'],
+    'theme-fresh-greens': ['#78a953', '#c09151', '#779ecf', '#59aa91', '#d18690', '#9c86c4', '#c98967', '#5a94a8', '#ad9b4b', '#8796c7', '#7a9c6d', '#94998a'],
+    'theme-cozy-earth': ['#7e9f88', '#bf8d70', '#7a9cb1', '#6b9c83', '#c48794', '#a190ba', '#c29b5b', '#6d8da6', '#a49662', '#8f86ab', '#b38d8d', '#949088'],
+    'theme-midnight-lavender': ['#c8b6e2', '#e6b89c', '#89b8e6', '#7be0a5', '#f29cb8', '#d8a6e8', '#e8a88a', '#7cc7d6', '#e0cc84', '#a3c9e2', '#b5c49c', '#b4aebf'],
+    'theme-cozy-espresso': ['#e6b89c', '#d9c47e', '#8fb6d9', '#8cc2b0', '#e89ca8', '#c7b0e0', '#d99e7e', '#7fb8c4', '#c9b37c', '#b0a6db', '#c9a38b', '#a89e97']
 };
 
 const cssVar = (nome) => getComputedStyle(document.documentElement).getPropertyValue(nome).trim();
@@ -42,7 +47,8 @@ const centroDoGrafico = {
         if (!arco || !opcoes) return;
         const { ctx } = chart;
         const raio = arco.innerRadius;
-        const texto = brl.format(opcoes.total).toLowerCase();
+        const privado = document.documentElement.classList.contains('privacy-mode');
+        const texto = privado ? 'r$ ---' : brl.format(opcoes.total).toLowerCase();
 
         ctx.save();
         ctx.textAlign = 'center';
@@ -71,6 +77,10 @@ export function destruirGrafico() {
     if (instancia) { instancia.destroy(); instancia = null; }
 }
 
+export function atualizarGrafico() {
+    if (instancia) instancia.update('none');
+}
+
 // dadosCategorias: { mercado: 120, transporte: 40, ... }
 export function desenharGrafico(canvas, dadosCategorias, total) {
     destruirGrafico();
@@ -90,7 +100,7 @@ export function desenharGrafico(canvas, dadosCategorias, total) {
             labels: fatias.map((c) => NOMES_CAT[c] || c),
             datasets: [{
                 data: fatias.map((c) => dadosCategorias[c]),
-                backgroundColor: fatias.map((c) => cores[ordem.indexOf(c)]),
+                backgroundColor: fatias.map((c) => cores[ordem.indexOf(c) % cores.length]),
                 borderColor: superficie,   // vira o "respiro" entre as fatias
                 borderWidth: 3,
                 borderRadius: 8,
@@ -132,6 +142,9 @@ export function desenharGrafico(canvas, dadosCategorias, total) {
                         title: () => '',
                         label: (item) => {
                             const pct = Math.round((item.parsed / total) * 100);
+                            if (document.documentElement.classList.contains('privacy-mode')) {
+                                return ` ${item.label}: r$ --- (${pct}%)`;
+                            }
                             return ` ${item.label}: ${brl.format(item.parsed).toLowerCase()} (${pct}%)`;
                         }
                     }

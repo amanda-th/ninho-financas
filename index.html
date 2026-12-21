@@ -193,10 +193,15 @@
                 <input type="text" id="shortcut0Name" placeholder="nome" aria-label="Nome do atalho 1" style="flex: 2;" required>
                 <select id="shortcut0Cat" aria-label="Categoria do atalho 1" style="flex: 1;">
                     <option value="mercado">mercado</option>
+                    <option value="alimentacao">alimentação fora</option>
                     <option value="transporte">transporte</option>
-                    <option value="alimentacao">alimentação</option>
                     <option value="saude">saúde</option>
-                    <option value="lazer">lazer</option>
+                    <option value="beleza">beleza</option>
+                    <option value="roupas">roupas & acessórios</option>
+                    <option value="casa">casa</option>
+                    <option value="estudos">estudos</option>
+                    <option value="pets">pets</option>
+                    <option value="lazer">lazer / assinaturas</option>
                     <option value="contas">contas / fixas</option>
                     <option value="outros">outros</option>
                 </select>
@@ -205,10 +210,15 @@
                 <input type="text" id="shortcut1Name" placeholder="nome" aria-label="Nome do atalho 2" style="flex: 2;" required>
                 <select id="shortcut1Cat" aria-label="Categoria do atalho 2" style="flex: 1;">
                     <option value="mercado">mercado</option>
+                    <option value="alimentacao">alimentação fora</option>
                     <option value="transporte">transporte</option>
-                    <option value="alimentacao">alimentação</option>
                     <option value="saude">saúde</option>
-                    <option value="lazer">lazer</option>
+                    <option value="beleza">beleza</option>
+                    <option value="roupas">roupas & acessórios</option>
+                    <option value="casa">casa</option>
+                    <option value="estudos">estudos</option>
+                    <option value="pets">pets</option>
+                    <option value="lazer">lazer / assinaturas</option>
                     <option value="contas">contas / fixas</option>
                     <option value="outros">outros</option>
                 </select>
@@ -217,14 +227,26 @@
                 <input type="text" id="shortcut2Name" placeholder="nome" aria-label="Nome do atalho 3" style="flex: 2;" required>
                 <select id="shortcut2Cat" aria-label="Categoria do atalho 3" style="flex: 1;">
                     <option value="mercado">mercado</option>
+                    <option value="alimentacao">alimentação fora</option>
                     <option value="transporte">transporte</option>
-                    <option value="alimentacao">alimentação</option>
                     <option value="saude">saúde</option>
-                    <option value="lazer">lazer</option>
+                    <option value="beleza">beleza</option>
+                    <option value="roupas">roupas & acessórios</option>
+                    <option value="casa">casa</option>
+                    <option value="estudos">estudos</option>
+                    <option value="pets">pets</option>
+                    <option value="lazer">lazer / assinaturas</option>
                     <option value="contas">contas / fixas</option>
                     <option value="outros">outros</option>
                 </select>
             </div>
+
+            <hr style="border: 0; border-top: 1px solid var(--line-color); margin: 18px 0;">
+            <details class="config-orcamentos-details" id="detailsOrcamentos">
+                <summary>orçamento por categoria (opcional) ✧</summary>
+                <p class="config-orcamentos-hint">preencha só as categorias que quiser limitar — deixe em branco para não usar meta ♡</p>
+                <div class="config-orcamentos-grid" id="configOrcamentosGrid"></div>
+            </details>
 
             <button type="submit" style="margin-bottom: 20px;">salvar preferências ♡</button>
 
@@ -356,6 +378,13 @@
                 </label>
             </div>
 
+            <div class="form-group" id="editGrupoPropagar" hidden>
+                <label class="checkbox-group">
+                    <input type="checkbox" id="editPropagar" checked>
+                    <span id="editPropagarLabel">aplicar também nas próximas parcelas ✧</span>
+                </label>
+            </div>
+
             <button type="submit" id="btnEditSubmit">salvar alterações ♡</button>
             <button type="button" id="btnCloseEditModal" class="btn-quick" style="width: 100%; border: none; text-align: center; justify-content: center; margin-top: 10px;">cancelar</button>
         </form>
@@ -434,6 +463,9 @@
                 <i class="ph ph-cloud-arrow-up" aria-hidden="true"></i>
                 <span id="headerAuthLabel">entrar</span>
             </button>
+            <button type="button" id="btnPrivacidade" class="btn-icon btn-icon-static" title="ocultar valores" aria-label="ocultar valores" aria-pressed="false">
+                <i class="ph ph-eye" id="iconePrivacidade" aria-hidden="true"></i>
+            </button>
             <button type="button" id="btnSettings" class="btn-icon" title="configurações" aria-label="abrir configurações"><i class="ph ph-gear-six"></i></button>
         </div>
     </div>
@@ -492,9 +524,14 @@
                     <label for="categoria">categoria</label>
                     <select id="categoria" required>
                         <option value="mercado">mercado</option>
-                        <option value="transporte">transporte</option>
                         <option value="alimentacao">alimentação fora</option>
-                        <option value="saude">saúde/beleza</option>
+                        <option value="transporte">transporte</option>
+                        <option value="saude">saúde</option>
+                        <option value="beleza">beleza</option>
+                        <option value="roupas">roupas & acessórios</option>
+                        <option value="casa">casa</option>
+                        <option value="estudos">estudos</option>
+                        <option value="pets">pets</option>
                         <option value="lazer">lazer / assinaturas</option>
                         <option value="contas">contas / fixas</option>
                         <option value="outros">outros</option>
@@ -610,10 +647,16 @@
                         </select>
                         <select id="fixaCat" aria-label="Categoria da conta fixa" style="flex: 1.4;">
                             <option value="contas">contas / fixas</option>
-                            <option value="lazer">lazer / assinaturas</option>
-                            <option value="saude">saúde/beleza</option>
-                            <option value="transporte">transporte</option>
                             <option value="mercado">mercado</option>
+                            <option value="alimentacao">alimentação fora</option>
+                            <option value="transporte">transporte</option>
+                            <option value="saude">saúde</option>
+                            <option value="beleza">beleza</option>
+                            <option value="roupas">roupas & acessórios</option>
+                            <option value="casa">casa</option>
+                            <option value="estudos">estudos</option>
+                            <option value="pets">pets</option>
+                            <option value="lazer">lazer / assinaturas</option>
                             <option value="outros">outros</option>
                         </select>
                     </div>
@@ -652,6 +695,16 @@
                     <button type="submit" class="btn-fixa-salvar">criar meta ♡</button>
                 </form>
                 <div class="lista-cofrinhos" id="listaCofrinhos"></div>
+            </div>
+
+            <div class="orcamentos-container" id="orcamentosContainer" hidden>
+                <div class="fixas-header">
+                    <h3><i class="ph ph-sliders-horizontal" aria-hidden="true"></i> orçamento por categoria ✧</h3>
+                    <button type="button" id="btnConfigOrcamentos" class="btn-quick">
+                        <i class="ph ph-pencil-simple" aria-hidden="true"></i> ajustar
+                    </button>
+                </div>
+                <div class="lista-orcamentos" id="listaOrcamentos"></div>
             </div>
 
             <div class="resumo-insights">

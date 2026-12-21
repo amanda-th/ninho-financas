@@ -1,6 +1,6 @@
 import { pad2, parseData } from './datas.js';
 
-export const CATEGORIAS = ['mercado', 'transporte', 'alimentacao', 'saude', 'lazer', 'contas', 'outros', 'salario', 'freela', 'presente'];
+export const CATEGORIAS = ['mercado', 'alimentacao', 'transporte', 'saude', 'beleza', 'roupas', 'casa', 'estudos', 'pets', 'lazer', 'contas', 'outros', 'salario', 'freela', 'presente'];
 const TIPOS_VALIDOS = ['saida', 'entrada'];
 const MEIOS_VALIDOS = ['credito', 'pix', 'boleto'];
 
