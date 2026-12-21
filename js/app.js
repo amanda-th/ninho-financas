@@ -386,7 +386,8 @@ function gerarAnaliseInteligente(dadosCategorias, totalSaidas, totalCredito, tot
                 if (diasSemGastar > 0) {
                     const totalDiasCiclo = diasNoCiclo(hoje, userConfig.diaFechamento);
                     const cotaDiariaOriginal = userConfig.limite / totalDiasCiclo;
-                    const valorAcumulado = Math.min(cotaDiariaOriginal * diasSemGastar, saldoDisponivel);
+                    const baseDiaria = Math.min(mediaDiaria, cotaDiariaOriginal);
+                    const valorAcumulado = Math.min(baseDiaria * diasSemGastar, saldoDisponivel);
                     const textoDiasSemGastar = diasSemGastar === 1 ? '1 dia' : `${diasSemGastar} dias`;
                     dica += `<br><span class="ofensiva"><i class="ph-fill ph-fire"></i> ${textoDiasSemGastar} sem passar o cartão ٩(◕‿◕｡)۶ você pode gastar ${brl.format(valorAcumulado)} hoje!</span>`;
                 }
