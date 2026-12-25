@@ -623,6 +623,45 @@
                 </div>
             </div>
 
+            <div class="resumo-dia-container" id="resumoDiaContainer" hidden>
+                <div class="resumo-dia-top">
+                    <div class="resumo-dia-titulo-wrap">
+                        <div class="dia-nav">
+                            <button type="button" id="btnDiaAnterior" class="btn-mes-nav" aria-label="dia anterior" title="dia anterior">
+                                <i class="ph ph-caret-left" aria-hidden="true"></i>
+                            </button>
+                            <span class="resumo-dia-label" id="resumoDiaLabel">hoje</span>
+                            <button type="button" id="btnDiaProximo" class="btn-mes-nav" aria-label="próximo dia" title="próximo dia">
+                                <i class="ph ph-caret-right" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <button type="button" id="btnDiaHoje" class="btn-mes-hoje" hidden>hoje</button>
+                        <span class="dia-badge neutro" id="resumoDiaBadge">sem movimento</span>
+                    </div>
+                    <button type="button" id="btnFiltrarDia" class="btn-quick btn-filtrar-dia" aria-pressed="false">
+                        <i class="ph ph-funnel" aria-hidden="true"></i> <span>ver só este dia</span>
+                    </button>
+                </div>
+                <div class="resumo-dia-grid">
+                    <div class="resumo-dia-tile tile-entrada">
+                        <span>entrou</span>
+                        <strong id="diaEntradas">R$ 0,00</strong>
+                    </div>
+                    <div class="resumo-dia-tile tile-saida">
+                        <span>saiu</span>
+                        <strong id="diaSaidas">R$ 0,00</strong>
+                    </div>
+                    <div class="resumo-dia-tile tile-balanco" id="tileDiaBalanco">
+                        <span>no dia</span>
+                        <strong id="diaBalanco">R$ 0,00</strong>
+                    </div>
+                    <div class="resumo-dia-tile tile-saldo" id="tileDiaSaldo">
+                        <span>saldo atual</span>
+                        <strong id="diaSaldoAtual">R$ 0,00</strong>
+                    </div>
+                </div>
+            </div>
+
             <div class="fixas-container" id="fixasContainer">
                 <div class="fixas-header">
                     <h3><i class="ph ph-calendar-check" aria-hidden="true"></i> contas fixas do mês</h3>

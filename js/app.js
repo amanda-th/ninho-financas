@@ -84,6 +84,11 @@ let comparativoReqId = 0;
 let textoRetroAtual = '';
 let ultimoSnapshotDashboard = null;
 let ultimoRadar = null;
+let mesCarregadoAtual = null;
+let diaSelecionado = null;
+let filtrarPorDia = false;
+let resumoPorDiaAtual = new Map();
+let diasNavegaveisAtuais = [];
 
 const CATEGORIAS_SAIDA = [
     { value: 'mercado', label: 'mercado' },
@@ -632,8 +637,133 @@ function renderizarRadarParcelas() {
     container.hidden = false;
 }
 
+// ---------- Resumo diário e lista agrupada por dia ----------
+const DIAS_SEMANA_CURTOS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+
+function ontemLocal() {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function formatarDiaAmigavel(diaIso) {
+    const partes = String(diaIso || '').split('-').map(Number);
+    if (partes.length !== 3 || partes.some((n) => !Number.isFinite(n))) return String(diaIso || '');
+    const [ano, mes, dia] = partes;
+    const dataLocal = new Date(ano, mes - 1, dia);
+    const sem = DIAS_SEMANA_CURTOS[dataLocal.getDay()] || '';
+    const anoAtual = new Date().getFullYear();
+    const base = `${sem}, ${pad2(dia)}/${pad2(mes)}${ano !== anoAtual ? `/${ano}` : ''}`;
+    if (diaIso === hojeLocal()) return `hoje · ${base}`;
+    if (diaIso === ontemLocal()) return `ontem · ${base}`;
+    return base;
+}
+
+function calcularResumoPorDia(listaGastos) {
+    const bruto = new Map();
+    for (const g of listaGastos) {
+        if (!g || typeof g.data !== 'string') continue;
+        const diaIso = g.data.split('T')[0];
+        if (!bruto.has(diaIso)) {
+            bruto.set(diaIso, { entradas: 0, saidas: 0, qtd: 0 });
+        }
+        const acc = bruto.get(diaIso);
+        const val = Number(g.valor) || 0;
+        if (g.tipo === 'entrada') acc.entradas += val;
+        else acc.saidas += val;
+        acc.qtd++;
+    }
+
+    const diasOrdenados = [...bruto.keys()].sort((a, b) => a.localeCompare(b));
+    const mapa = new Map();
+    let saldoAcumulado = 0;
+    for (const diaIso of diasOrdenados) {
+        const { entradas, saidas, qtd } = bruto.get(diaIso);
+        const balanco = entradas - saidas;
+        saldoAcumulado += balanco;
+        mapa.set(diaIso, { entradas, saidas, balanco, saldoAteODia: saldoAcumulado, qtd });
+    }
+    return mapa;
+}
+
+function obterResumoParaDia(diaIso) {
+    if (resumoPorDiaAtual.has(diaIso)) return resumoPorDiaAtual.get(diaIso);
+    let saldoAteODia = 0;
+    for (const [d, info] of resumoPorDiaAtual.entries()) {
+        if (d <= diaIso) saldoAteODia += info.balanco;
+    }
+    return { entradas: 0, saidas: 0, balanco: 0, saldoAteODia, qtd: 0 };
+}
+
+function renderizarResumoDia(mesDesejado) {
+    const container = $('resumoDiaContainer');
+    if (!container) return;
+
+    const ehMesAtual = mesDesejado === mesAtualReal();
+    const hoje = hojeLocal();
+    const conjuntoDias = new Set(resumoPorDiaAtual.keys());
+    if (ehMesAtual) conjuntoDias.add(hoje);
+
+    diasNavegaveisAtuais = [...conjuntoDias].sort((a, b) => a.localeCompare(b));
+    if (!diasNavegaveisAtuais.length) {
+        container.hidden = true;
+        return;
+    }
+
+    if (!diaSelecionado || !diasNavegaveisAtuais.includes(diaSelecionado)) {
+        diaSelecionado = ehMesAtual ? hoje : diasNavegaveisAtuais[diasNavegaveisAtuais.length - 1];
+    }
+
+    const info = obterResumoParaDia(diaSelecionado);
+    $('resumoDiaLabel').textContent = formatarDiaAmigavel(diaSelecionado);
+    $('diaEntradas').textContent = brl.format(info.entradas);
+    $('diaSaidas').textContent = brl.format(info.saidas);
+
+    const sinalBal = info.balanco > 0 ? '+' : info.balanco < 0 ? '-' : '';
+    $('diaBalanco').textContent = `${sinalBal}${brl.format(Math.abs(info.balanco))}`;
+    const tileBal = $('tileDiaBalanco');
+    tileBal.classList.toggle('positivo', info.balanco > 0);
+    tileBal.classList.toggle('negativo', info.balanco < 0);
+
+    const sinalSaldo = info.saldoAteODia < 0 ? '-' : '';
+    $('diaSaldoAtual').textContent = `${sinalSaldo}${brl.format(Math.abs(info.saldoAteODia))}`;
+    const tileSaldo = $('tileDiaSaldo');
+    tileSaldo.classList.toggle('positivo', info.saldoAteODia > 0);
+    tileSaldo.classList.toggle('negativo', info.saldoAteODia < 0);
+
+    const badge = $('resumoDiaBadge');
+    if (info.qtd === 0) {
+        badge.textContent = 'sem movimento';
+        badge.className = 'dia-badge neutro';
+    } else if (info.balanco > 0) {
+        badge.textContent = 'saiu no positivo ♡';
+        badge.className = 'dia-badge positivo';
+    } else if (info.balanco < 0) {
+        badge.textContent = 'saiu no negativo';
+        badge.className = 'dia-badge negativo';
+    } else {
+        badge.textContent = 'zerado no dia';
+        badge.className = 'dia-badge neutro';
+    }
+
+    const idx = diasNavegaveisAtuais.indexOf(diaSelecionado);
+    $('btnDiaAnterior').disabled = idx <= 0;
+    $('btnDiaProximo').disabled = idx >= diasNavegaveisAtuais.length - 1;
+    $('btnDiaHoje').hidden = !(ehMesAtual && diaSelecionado !== hoje);
+
+    const btnFiltrar = $('btnFiltrarDia');
+    btnFiltrar.classList.toggle('active', filtrarPorDia);
+    btnFiltrar.setAttribute('aria-pressed', String(filtrarPorDia));
+    const spanFiltrar = btnFiltrar.querySelector('span');
+    if (spanFiltrar) {
+        spanFiltrar.textContent = filtrarPorDia ? 'mostrando só este dia ✕' : 'ver só este dia';
+    }
+
+    container.hidden = false;
+}
+
 // ---------- Lista de lançamentos e filtros ----------
-function criarLinhaGasto(gasto, mes) {
+function criarLinhaGasto(gasto, mes, ocultarData = false) {
     const [, mm, dd] = gasto.data.split('T')[0].split('-');
     const card = document.createElement('div');
     card.className = 'lancamento-item';
@@ -700,19 +830,23 @@ function criarLinhaGasto(gasto, mes) {
     const sub = document.createElement('div');
     sub.className = 'lanc-sub';
 
-    const dataEl = document.createElement('span');
-    dataEl.className = 'lanc-data';
-    dataEl.textContent = `${dd}/${mm}`;
+    if (!ocultarData) {
+        const dataEl = document.createElement('span');
+        dataEl.className = 'lanc-data';
+        dataEl.textContent = `${dd}/${mm}`;
 
-    const sep = document.createElement('span');
-    sep.className = 'lanc-sep';
-    sep.textContent = '·';
+        const sep = document.createElement('span');
+        sep.className = 'lanc-sep';
+        sep.textContent = '·';
+
+        sub.append(dataEl, sep);
+    }
 
     const catEl = document.createElement('span');
     catEl.className = 'lanc-cat';
     catEl.textContent = NOMES_CAT[gasto.categoria] || String(gasto.categoria ?? 'outros');
 
-    sub.append(dataEl, sep, catEl);
+    sub.append(catEl);
 
     if (gasto.tipo === 'entrada') {
         const tagEnt = document.createElement('span');
@@ -762,6 +896,7 @@ function atualizarBotaoHoje(mesAtualSelecionado) {
 }
 
 function passaNoFiltro(gasto) {
+    if (filtrarPorDia && diaSelecionado && gasto.data.split('T')[0] !== diaSelecionado) return false;
     if (filtroAtivo === 'entrada' && gasto.tipo !== 'entrada') return false;
     if (filtroAtivo === 'pendentes' && !(gasto.tipo === 'saida' && !gasto.pago)) return false;
     if ((filtroAtivo === 'credito' || filtroAtivo === 'pix' || filtroAtivo === 'boleto') && !(gasto.tipo === 'saida' && gasto.meio === filtroAtivo)) {
@@ -785,7 +920,7 @@ function renderizarTabela(mesDesejado) {
     const filtrados = gastosAtuais.filter(passaNoFiltro);
 
     const resumoEl = $('resumoBusca');
-    const temFiltroAtivo = Boolean(termoBusca) || filtroAtivo !== 'todos';
+    const temFiltroAtivo = Boolean(termoBusca) || filtroAtivo !== 'todos' || filtrarPorDia;
     if (temFiltroAtivo) {
         let somaEntradas = 0;
         let somaSaidas = 0;
@@ -816,8 +951,95 @@ function renderizarTabela(mesDesejado) {
     }
 
     if (filtrados.length) {
+        const gruposPorDia = new Map();
         for (const gasto of filtrados) {
-            corpoTabela.appendChild(criarLinhaGasto(gasto, mesDesejado));
+            const diaIso = gasto.data.split('T')[0];
+            if (!gruposPorDia.has(diaIso)) gruposPorDia.set(diaIso, []);
+            gruposPorDia.get(diaIso).push(gasto);
+        }
+
+        for (const [diaIso, itensDoDia] of gruposPorDia.entries()) {
+            const infoDia = obterResumoParaDia(diaIso);
+
+            const grupo = document.createElement('section');
+            grupo.className = 'dia-grupo';
+            grupo.dataset.dia = diaIso;
+
+            const header = document.createElement('button');
+            header.type = 'button';
+            header.className = 'dia-header';
+            header.dataset.acao = 'toggle-dia';
+            header.setAttribute('aria-expanded', 'true');
+
+            const headerTopo = document.createElement('div');
+            headerTopo.className = 'dia-header-topo';
+
+            const esq = document.createElement('div');
+            esq.className = 'dia-header-esq';
+            const tituloDia = document.createElement('span');
+            tituloDia.className = 'dia-titulo';
+            tituloDia.textContent = formatarDiaAmigavel(diaIso);
+            const qtdEl = document.createElement('span');
+            qtdEl.className = 'dia-qtd';
+            qtdEl.textContent = `${itensDoDia.length} ${itensDoDia.length === 1 ? 'item' : 'itens'}`;
+            esq.append(tituloDia, qtdEl);
+
+            const dir = document.createElement('div');
+            dir.className = 'dia-header-dir';
+            const badge = document.createElement('span');
+            if (infoDia.balanco > 0) {
+                badge.className = 'dia-badge positivo';
+                badge.textContent = 'positivo';
+            } else if (infoDia.balanco < 0) {
+                badge.className = 'dia-badge negativo';
+                badge.textContent = 'negativo';
+            } else {
+                badge.className = 'dia-badge neutro';
+                badge.textContent = 'zerado';
+            }
+            const caret = document.createElement('i');
+            caret.className = 'ph ph-caret-down dia-caret';
+            caret.setAttribute('aria-hidden', 'true');
+            dir.append(badge, caret);
+
+            headerTopo.append(esq, dir);
+
+            const metricas = document.createElement('div');
+            metricas.className = 'dia-metricas';
+            if (infoDia.entradas > 0) {
+                const metEnt = document.createElement('span');
+                metEnt.className = 'dia-met-entrada';
+                metEnt.textContent = `+ ${brl.format(infoDia.entradas)}`;
+                metricas.appendChild(metEnt);
+            }
+            if (infoDia.saidas > 0) {
+                const metSai = document.createElement('span');
+                metSai.className = 'dia-met-saida';
+                metSai.textContent = `- ${brl.format(infoDia.saidas)}`;
+                metricas.appendChild(metSai);
+            }
+            const metBal = document.createElement('span');
+            metBal.className = `dia-met-balanco${infoDia.balanco > 0 ? ' positivo' : infoDia.balanco < 0 ? ' negativo' : ''}`;
+            const sinalBal = infoDia.balanco > 0 ? '+' : infoDia.balanco < 0 ? '-' : '';
+            metBal.textContent = `dia: ${sinalBal}${brl.format(Math.abs(infoDia.balanco))}`;
+            metricas.appendChild(metBal);
+
+            const metSaldo = document.createElement('span');
+            metSaldo.className = 'dia-met-saldo';
+            const sinalSaldo = infoDia.saldoAteODia < 0 ? '-' : '';
+            metSaldo.textContent = `saldo: ${sinalSaldo}${brl.format(Math.abs(infoDia.saldoAteODia))}`;
+            metricas.appendChild(metSaldo);
+
+            header.append(headerTopo, metricas);
+
+            const listaDia = document.createElement('div');
+            listaDia.className = 'dia-lista';
+            for (const gasto of itensDoDia) {
+                listaDia.appendChild(criarLinhaGasto(gasto, mesDesejado, true));
+            }
+
+            grupo.append(header, listaDia);
+            corpoTabela.appendChild(grupo);
         }
     } else {
         const p = document.createElement('p');
@@ -1253,7 +1475,10 @@ function renderizarDashboard(dados, mesDesejado) {
     $('totalPix').textContent = brl.format(totalPix);
     $('totalBoleto').textContent = brl.format(totalBoleto);
 
+    resumoPorDiaAtual = calcularResumoPorDia(gastosAtuais);
+
     atualizarBotaoHoje(mesDesejado);
+    renderizarResumoDia(mesDesejado);
     renderizarTabela(mesDesejado);
     renderizarContasFixas(mesDesejado);
     renderizarOrcamentos(dadosCategorias);
@@ -1266,6 +1491,12 @@ function carregarDashboard(mesDesejado) {
     if (unsubFatura) { unsubFatura(); unsubFatura = null; }
     // Sem mês válido o caminho apontaria para TODAS as faturas
     if (!mesDesejado) return;
+
+    if (mesDesejado !== mesCarregadoAtual) {
+        mesCarregadoAtual = mesDesejado;
+        diaSelecionado = null;
+        filtrarPorDia = false;
+    }
 
     if (globalUid) {
         unsubFatura = onValue(ref(db, `financas/${globalUid}/faturas/${mesDesejado}`), (snapshot) => {
@@ -2476,6 +2707,16 @@ async function encontrarParcelasRelacionadas(gastoAlvo, mesAlvo, idAlvo) {
 }
 
 corpoTabela.addEventListener('click', async (e) => {
+    const btnDia = e.target.closest('[data-acao="toggle-dia"]');
+    if (btnDia) {
+        const grupo = btnDia.closest('.dia-grupo');
+        if (grupo) {
+            const fechado = grupo.classList.toggle('is-collapsed');
+            btnDia.setAttribute('aria-expanded', String(!fechado));
+        }
+        return;
+    }
+
     const btnEdit = e.target.closest('[data-acao="editar"]');
     if (btnEdit) {
         const mesAlvo = btnEdit.dataset.mes;
@@ -2781,5 +3022,43 @@ $('btnConfigOrcamentos')?.addEventListener('click', () => {
     if (details) {
         details.open = true;
         setTimeout(() => details.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 100);
+    }
+});
+
+// ---------- Navegação e filtro do resumo diário ----------
+$('btnDiaAnterior')?.addEventListener('click', () => {
+    const idx = diasNavegaveisAtuais.indexOf(diaSelecionado);
+    if (idx > 0) {
+        diaSelecionado = diasNavegaveisAtuais[idx - 1];
+        const mesRef = mesCarregadoAtual || filtroMes.value || mesAtualReal();
+        renderizarResumoDia(mesRef);
+        if (filtrarPorDia) renderizarTabela(mesRef);
+    }
+});
+
+$('btnDiaProximo')?.addEventListener('click', () => {
+    const idx = diasNavegaveisAtuais.indexOf(diaSelecionado);
+    if (idx >= 0 && idx < diasNavegaveisAtuais.length - 1) {
+        diaSelecionado = diasNavegaveisAtuais[idx + 1];
+        const mesRef = mesCarregadoAtual || filtroMes.value || mesAtualReal();
+        renderizarResumoDia(mesRef);
+        if (filtrarPorDia) renderizarTabela(mesRef);
+    }
+});
+
+$('btnDiaHoje')?.addEventListener('click', () => {
+    const mesRef = mesCarregadoAtual || filtroMes.value || mesAtualReal();
+    diaSelecionado = hojeLocal();
+    renderizarResumoDia(mesRef);
+    if (filtrarPorDia) renderizarTabela(mesRef);
+});
+
+$('btnFiltrarDia')?.addEventListener('click', () => {
+    const mesRef = mesCarregadoAtual || filtroMes.value || mesAtualReal();
+    filtrarPorDia = !filtrarPorDia;
+    renderizarResumoDia(mesRef);
+    renderizarTabela(mesRef);
+    if (filtrarPorDia) {
+        document.querySelector('.historico-container')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 });
